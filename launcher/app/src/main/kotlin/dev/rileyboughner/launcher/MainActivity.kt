@@ -26,7 +26,7 @@ import dev.rileyboughner.launcher.theme.MonoLauncherTheme
 import dev.rileyboughner.launcher.theme.ThemeSyncPoller
 import dev.rileyboughner.launcher.theme.ThemeSyncRepository
 import dev.rileyboughner.launcher.nextcloud.NextcloudTasksRepository
-import dev.rileyboughner.launcher.theme.accentColorFor
+import dev.rileyboughner.launcher.theme.paletteFor
 import dev.rileyboughner.launcher.weather.WeatherRepository
 import dev.rileyboughner.launcher.ui.LauncherPagerScreen
 import dev.rileyboughner.launcher.update.UpdatePrompt
@@ -87,15 +87,15 @@ class MainActivity : ComponentActivity() {
         val isTelevision = uiModeManager.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 
         setContent {
-            var accentColor by remember { mutableStateOf(accentColorFor(settingsRepository.getSyncTheme())) }
+            var palette by remember { mutableStateOf(paletteFor(settingsRepository.getSyncTheme())) }
 
             if (!isTelevision) {
                 ThemeSyncPoller {
-                    themeSyncRepository.poll()?.let { themeKey -> accentColor = accentColorFor(themeKey) }
+                    themeSyncRepository.poll()?.let { themeKey -> palette = paletteFor(themeKey) }
                 }
             }
 
-            MonoLauncherTheme(accentColor = accentColor) {
+            MonoLauncherTheme(palette = palette) {
                 LauncherPagerScreen(
                     appListRepository = appListRepository,
                     calendarRepository = calendarRepository,

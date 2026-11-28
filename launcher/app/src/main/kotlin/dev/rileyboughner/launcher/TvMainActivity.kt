@@ -15,7 +15,7 @@ import dev.rileyboughner.launcher.settings.TokenSyncApi
 import dev.rileyboughner.launcher.theme.MonoLauncherTheme
 import dev.rileyboughner.launcher.theme.ThemeSyncPoller
 import dev.rileyboughner.launcher.theme.ThemeSyncRepository
-import dev.rileyboughner.launcher.theme.accentColorFor
+import dev.rileyboughner.launcher.theme.paletteFor
 import dev.rileyboughner.launcher.ui.TvHomeScreen
 import dev.rileyboughner.launcher.update.UpdatePrompt
 import dev.rileyboughner.launcher.update.UpdateRepository
@@ -71,17 +71,17 @@ class TvMainActivity : ComponentActivity() {
         themeSyncRepository = ThemeSyncRepository(applicationContext, settingsRepository)
 
         setContent {
-            var accentColor by remember { mutableStateOf(accentColorFor(settingsRepository.getSyncTheme())) }
+            var palette by remember { mutableStateOf(paletteFor(settingsRepository.getSyncTheme())) }
             var wallpaperBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
             ThemeSyncPoller {
                 themeSyncRepository.pollTv()?.let { result ->
-                    accentColor = accentColorFor(result.themeKey)
+                    palette = paletteFor(result.themeKey)
                     result.wallpaperBitmap?.let { wallpaperBitmap = it }
                 }
             }
 
-            MonoLauncherTheme(accentColor = accentColor) {
+            MonoLauncherTheme(palette = palette) {
                 TvHomeScreen(
                     homeAssistantRepository = homeAssistantRepository,
                     wallpaperBitmap = wallpaperBitmap,

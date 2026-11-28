@@ -13,7 +13,7 @@ import dev.rileyboughner.launcher.AppListRepository
 import dev.rileyboughner.launcher.BuildConfig
 import dev.rileyboughner.launcher.theme.MonoLauncherTheme
 import dev.rileyboughner.launcher.theme.ThemeSyncRepository
-import dev.rileyboughner.launcher.theme.accentColorFor
+import dev.rileyboughner.launcher.theme.paletteFor
 import dev.rileyboughner.launcher.update.AllowUnknownSourcesDialog
 import dev.rileyboughner.launcher.update.ManualUpdateCheckResult
 import dev.rileyboughner.launcher.update.UpdateInfo
@@ -51,7 +51,7 @@ class SettingsActivity : ComponentActivity() {
         val allApps = appListRepository.getLaunchableApps()
 
         setContent {
-            MonoLauncherTheme(accentColor = accentColorFor(settingsRepository.getSyncTheme())) {
+            MonoLauncherTheme(palette = paletteFor(settingsRepository.getSyncTheme())) {
                 var showFavoritesPicker by remember { mutableStateOf(false) }
                 var manualChecking by remember { mutableStateOf(false) }
                 var manualCheckResult by remember { mutableStateOf<ManualUpdateCheckResult?>(null) }
