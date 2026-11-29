@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -47,35 +48,40 @@ fun MainPageFavoritesPickerScreen(
     val pickedPackages = picked.map { it.packageName }.toSet()
     val others = allApps.filter { it.packageName !in pickedPackages }
 
-    Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        AppTextRow(label = "← Back", onClick = onBack)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        AppTextRow(label = "← Back", onClick = onBack, compact = true)
         HairlineDivider()
 
         Text(
             text = "Main-page apps",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         Text(
             text = "Pick which apps show on the main page, in what order, and under what name. Per-device.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
 
         Text(
             text = "On main page",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         if (picked.isEmpty()) {
             Text(
                 text = "No apps picked — add one from the list below.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
         picked.forEachIndexed { index, favorite ->
@@ -101,13 +107,14 @@ fun MainPageFavoritesPickerScreen(
 
         Text(
             text = "Add an app",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         others.forEach { app ->
             AppTextRow(
                 label = app.label,
+                compact = true,
                 onClick = { picked.add(MainPageFavorite(packageName = app.packageName, label = app.label)) },
             )
             HairlineDivider()
@@ -115,6 +122,7 @@ fun MainPageFavoritesPickerScreen(
 
         AppTextRow(
             label = "Save",
+            compact = true,
             onClick = { onSave(picked.map { it.copy(label = it.label.trim()) }) },
         )
     }
@@ -134,7 +142,7 @@ private fun PickedFavoriteRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextField(

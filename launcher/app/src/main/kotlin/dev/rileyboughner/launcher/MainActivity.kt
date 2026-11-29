@@ -1,13 +1,26 @@
 package dev.rileyboughner.launcher
 
 import android.app.UiModeManager
+import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,6 +123,8 @@ class MainActivity : ComponentActivity() {
                 )
 
                 UpdatePrompt(updateRepository)
+
+                DefaultHomePrompt()
             }
         }
     }
@@ -138,4 +153,92 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) enableEdgeToEdge()
     }
+}
+
+/**
+ * One-time "set Boner as your home app?" prompt, shown on launch when
+ * Boner is not the current default launcher. Never blocks the launcher:
+ * the pager is already composed underneath and the dialog is dismissible.
+ * Only ever prompts once per install — dismissing (either button, or
+ * tapping outside) records that and it never shows again. Nothing is
+ * changed without Riley's tap on "Set as default".
+ */
+@Composable
+private fun DefaultHomePrompt() {
+    val context = LocalContext.current
+    var showPrompt by remember { mutableStateOf(false) }
+    val prefs = remember { context.getSharedPreferences(PREFS_DEFAULT_HOME, Context.MODE_PRIVATE) }
+    val roleRequestLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        // The system owns the outcome (granted / not); the next launch
+        // re-checks isDefaultLauncher(), and the prompt is already
+        // recorded dismissed, so a declined request never nags again.
+    }
+
+    LaunchedEffect(Unit) {
+        if (!prefs.getBoolean(KEY_DEFAULT_HOME_DISMISSED, false) && !isDefaultLauncher(context)) {
+            showPrompt = true
+        }
+    }
+
+    fun dismiss() {
+        prefs.edit().putBoolean(KEY_DEFAULT_HOME_DISMISSED, true).apply()
+        showPrompt = false
+    }
+
+    if (showPrompt) {
+        AlertDialog(
+            onDismissRequest = ::dismiss,
+            title = { Text("Set Boner as your home app?") },
+            text = { Text("Boner isn't your default launcher yet. Set it as default so the home button opens Boner.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        dismiss()
+                        openDefaultHomeChooser(context, roleRequestLauncher)
+                    },
+                ) { Text("Set as default") }
+            },
+            dismissButton = {
+                TextButton(onClick = ::dismiss) { Text("Not now") }
+            },
+        )
+    }
+}
+
+private const val PREFS_DEFAULT_HOME = "launcher_default_home_prefs"
+private const val KEY_DEFAULT_HOME_DISMISSED = "default_home_prompt_dismissed"
+
+/** True when this app is the system's current default home app. */
+private fun isDefaultLauncher(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val roleManager = context.getSystemService(RoleManager::class.java)
+        if (roleManager?.isRoleHeld(RoleManager.ROLE_HOME) == true) return true
+    }
+    // Pre-Q, and as a fallback when the role check is inconclusive:
+    // resolve the default HOME activity and compare package names.
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+    val resolveInfo = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+    return resolveInfo?.activityInfo?.packageName == context.packageName
+}
+
+/**
+ * Opens the system flow to choose the default home app: the RoleManager
+ * role request on API 29+, falling back to the default-apps Settings
+ * screen (ACTION_HOME_SETTINGS) where the role request is unavailable.
+ */
+private fun openDefaultHomeChooser(
+    context: Context,
+    launcher: ActivityResultLauncher<Intent>,
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val roleManager = context.getSystemService(RoleManager::class.java)
+        val intent = roleManager?.createRequestRoleIntent(RoleManager.ROLE_HOME)
+        if (intent != null) {
+            launcher.launch(intent)
+            return
+        }
+    }
+    context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
 }

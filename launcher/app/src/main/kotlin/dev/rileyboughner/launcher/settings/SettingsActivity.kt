@@ -82,6 +82,11 @@ class SettingsActivity : ComponentActivity() {
                             homeAssistantToken = settingsRepository.getHomeAssistantToken() ?: "",
                             duolingoUsername = settingsRepository.getDuolingoUsername() ?: "",
                             showGlanceInfo = settingsRepository.getShowGlanceInfo(),
+                            showGlanceSleep = settingsRepository.getShowGlanceSleep(),
+                            showGlanceScreenTime = settingsRepository.getShowGlanceScreenTime(),
+                            showGlanceDuolingo = settingsRepository.getShowGlanceDuolingo(),
+                            showGlanceWeather = settingsRepository.getShowGlanceWeather(),
+                            showGlanceUpNext = settingsRepository.getShowGlanceUpNext(),
                             syncEnabled = settingsRepository.getSyncEnabled(),
                             syncTheme = settingsRepository.getSyncTheme(),
                             syncMode = settingsRepository.getSyncModeCache(),
@@ -96,6 +101,11 @@ class SettingsActivity : ComponentActivity() {
                             settingsRepository.setHomeAssistantToken(fields.homeAssistantToken)
                             settingsRepository.setDuolingoUsername(fields.duolingoUsername)
                             settingsRepository.setShowGlanceInfo(fields.showGlanceInfo)
+                            settingsRepository.setShowGlanceSleep(fields.showGlanceSleep)
+                            settingsRepository.setShowGlanceScreenTime(fields.showGlanceScreenTime)
+                            settingsRepository.setShowGlanceDuolingo(fields.showGlanceDuolingo)
+                            settingsRepository.setShowGlanceWeather(fields.showGlanceWeather)
+                            settingsRepository.setShowGlanceUpNext(fields.showGlanceUpNext)
                             settingsRepository.setSyncEnabled(fields.syncEnabled)
                             // Network pushes (theme/mode to the hub) run on
                             // lifecycleScope rather than finishing first: both

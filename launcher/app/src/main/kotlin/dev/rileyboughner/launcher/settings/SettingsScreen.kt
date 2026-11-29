@@ -2,6 +2,7 @@ package dev.rileyboughner.launcher.settings
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -54,6 +56,11 @@ data class SettingsFields(
     val homeAssistantToken: String,
     val duolingoUsername: String,
     val showGlanceInfo: Boolean,
+    val showGlanceSleep: Boolean,
+    val showGlanceScreenTime: Boolean,
+    val showGlanceDuolingo: Boolean,
+    val showGlanceWeather: Boolean,
+    val showGlanceUpNext: Boolean,
     val syncEnabled: Boolean,
     val syncTheme: String,
     val syncMode: String,
@@ -89,6 +96,11 @@ fun SettingsScreen(
     var homeAssistantToken by rememberSaveable { mutableStateOf(initialFields.homeAssistantToken) }
     var duolingoUsername by rememberSaveable { mutableStateOf(initialFields.duolingoUsername) }
     var showGlanceInfo by rememberSaveable { mutableStateOf(initialFields.showGlanceInfo) }
+    var showGlanceSleep by rememberSaveable { mutableStateOf(initialFields.showGlanceSleep) }
+    var showGlanceScreenTime by rememberSaveable { mutableStateOf(initialFields.showGlanceScreenTime) }
+    var showGlanceDuolingo by rememberSaveable { mutableStateOf(initialFields.showGlanceDuolingo) }
+    var showGlanceWeather by rememberSaveable { mutableStateOf(initialFields.showGlanceWeather) }
+    var showGlanceUpNext by rememberSaveable { mutableStateOf(initialFields.showGlanceUpNext) }
     var syncEnabled by rememberSaveable { mutableStateOf(initialFields.syncEnabled) }
     var syncTheme by rememberSaveable { mutableStateOf(initialFields.syncTheme) }
     var syncMode by rememberSaveable { mutableStateOf(initialFields.syncMode) }
@@ -138,35 +150,39 @@ fun SettingsScreen(
             "sleep included: ${granted.containsAll(READ_SLEEP_PERMISSIONS)}"
     }
 
-    Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        AppTextRow(label = "← Back", onClick = onBack)
+    // The root paints the theme background explicitly: without this the
+    // window background from Theme.Launcher (Rose Pine #191724, from the
+    // generated theme/colors.xml) shows through, so the screen reads as
+    // dark purple instead of the selected palette (graphite #0b0b0c).
+    // The pager pages do the same (LauncherPagerScreen) — Settings just
+    // never had it.
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        AppTextRow(label = "← Back", onClick = onBack, compact = true)
         HairlineDivider()
 
         Text(
             text = "Settings",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
 
         SettingsSection(
             title = "Main page",
             description = "The glance block (sleep, screen time, Duolingo) and which apps show under the clock.",
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Show glance info",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Switch(checked = showGlanceInfo, onCheckedChange = { showGlanceInfo = it })
-            }
-            AppTextRow(label = "Main-page apps", onClick = onOpenMainPageFavorites)
+            ToggleRow(label = "Show glance info", checked = showGlanceInfo, onCheckedChange = { showGlanceInfo = it })
+            ToggleRow(label = "Sleep", checked = showGlanceSleep, onCheckedChange = { showGlanceSleep = it }, indent = true)
+            ToggleRow(label = "Screen time", checked = showGlanceScreenTime, onCheckedChange = { showGlanceScreenTime = it }, indent = true)
+            ToggleRow(label = "Duolingo", checked = showGlanceDuolingo, onCheckedChange = { showGlanceDuolingo = it }, indent = true)
+            ToggleRow(label = "Weather", checked = showGlanceWeather, onCheckedChange = { showGlanceWeather = it }, indent = true)
+            ToggleRow(label = "Up next", checked = showGlanceUpNext, onCheckedChange = { showGlanceUpNext = it }, indent = true)
+            AppTextRow(label = "Main-page apps", onClick = onOpenMainPageFavorites, compact = true)
         }
 
         SettingsSection(
@@ -174,19 +190,7 @@ fun SettingsScreen(
             description = "Syncs the pinned theme and wallpaper with the server hub. " +
                 "Off by default.",
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Sync with hub",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Switch(checked = syncEnabled, onCheckedChange = { syncEnabled = it })
-            }
+            ToggleRow(label = "Sync with hub", checked = syncEnabled, onCheckedChange = { syncEnabled = it })
 
             SubSectionLabel(text = "Sync scope")
             SelectableRow(
@@ -259,6 +263,7 @@ fun SettingsScreen(
             SubSectionLabel(text = "Tokens can also be pulled from the server (LAN or Tailscale) instead of pasted — fills the fields above, tap Save to keep them.")
             AppTextRow(
                 label = if (syncingTokens) "Syncing…" else "Sync tokens from server",
+                compact = true,
                 onClick = {
                     if (!syncingTokens) {
                         syncingTokens = true
@@ -288,7 +293,7 @@ fun SettingsScreen(
                     text = status,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
         }
@@ -310,7 +315,7 @@ fun SettingsScreen(
                 text = statusLabel,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
             // Raw diagnostics: the status check above can be wrong (that's the
             // whole reason attemptRegistration() runs unconditionally below it),
@@ -321,19 +326,20 @@ fun SettingsScreen(
                     "Registration: ${registrationOutcome ?: "checking…"}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
             grantOutcome?.let { outcome ->
                 Text(
                     text = outcome,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
             if (healthConnectAvailable && !hasSleepPermission) {
                 AppTextRow(
                     label = "Grant Health Connect access",
+                    compact = true,
                     onClick = {
                         try {
                             healthPermissionLauncher.launch(READ_SLEEP_PERMISSIONS)
@@ -347,6 +353,7 @@ fun SettingsScreen(
             SubSectionLabel(text = "Needed to show today's total foreground time on the main page.")
             AppTextRow(
                 label = "Grant usage access",
+                compact = true,
                 onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
             )
         }
@@ -358,22 +365,23 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     text = "Version",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
                     text = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             AppTextRow(
                 label = if (manualChecking) "Checking…" else "Check for updates",
+                compact = true,
                 onClick = { if (!manualChecking) onCheckForUpdates() },
             )
             when (manualCheckResult) {
@@ -382,7 +390,7 @@ fun SettingsScreen(
                         text = "You're up to date",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
                 is ManualUpdateCheckResult.Unreachable -> {
@@ -390,7 +398,7 @@ fun SettingsScreen(
                         text = "Couldn't reach GitHub — check your connection and try again",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
                 else -> {}
@@ -400,6 +408,7 @@ fun SettingsScreen(
         HairlineDivider()
         AppTextRow(
             label = "Save",
+            compact = true,
             onClick = {
                 onSave(
                     SettingsFields(
@@ -412,6 +421,11 @@ fun SettingsScreen(
                         homeAssistantToken = homeAssistantToken,
                         duolingoUsername = duolingoUsername,
                         showGlanceInfo = showGlanceInfo,
+                        showGlanceSleep = showGlanceSleep,
+                        showGlanceScreenTime = showGlanceScreenTime,
+                        showGlanceDuolingo = showGlanceDuolingo,
+                        showGlanceWeather = showGlanceWeather,
+                        showGlanceUpNext = showGlanceUpNext,
                         syncEnabled = syncEnabled,
                         syncTheme = syncTheme,
                         syncMode = syncMode,
@@ -419,6 +433,40 @@ fun SettingsScreen(
                 )
             },
         )
+    }
+}
+
+/**
+ * One labeled switch row, panel-compact: 14sp label, 16dp horizontal /
+ * 4dp vertical padding. `indent` marks the per-glance-line rows as
+ * subordinate to the master "Show glance info" toggle above them.
+ */
+@Composable
+private fun ToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    indent: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                start = if (indent) 32.dp else 16.dp,
+                end = 16.dp,
+                top = 4.dp,
+                bottom = 4.dp,
+            ),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -432,15 +480,15 @@ private fun SettingsSection(
     Column(modifier = modifier.padding(top = 8.dp)) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         Text(
             text = description,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
         )
         content()
         HairlineDivider()
@@ -454,7 +502,7 @@ private fun SubSectionLabel(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
 }
 
@@ -463,12 +511,12 @@ private fun SubSectionLabel(text: String, modifier: Modifier = Modifier) {
 private fun SelectableRow(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Text(
         text = if (selected) "✓ $label" else "   $label",
-        style = MaterialTheme.typography.bodyLarge,
+        style = MaterialTheme.typography.bodyMedium,
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
     )
 }
 
@@ -478,10 +526,11 @@ private fun LabeledField(label: String, value: String, onValueChange: (String) -
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
+        textStyle = MaterialTheme.typography.bodyMedium,
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
     )
 }

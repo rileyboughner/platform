@@ -126,6 +126,41 @@ class SettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_SHOW_GLANCE_INFO, show).apply()
     }
 
+    // Per-line glance visibility, one toggle per glance row on the main
+    // page (see SettingsScreen's Main page section). Each defaults to
+    // true, matching the old all-or-nothing behavior when the master
+    // "Show glance info" toggle is on; the master toggle still gates the
+    // whole block. Per-device, like the favorite visibility flags.
+    fun getShowGlanceSleep(): Boolean = prefs.getBoolean(KEY_SHOW_GLANCE_SLEEP, true)
+
+    fun setShowGlanceSleep(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_GLANCE_SLEEP, show).apply()
+    }
+
+    fun getShowGlanceScreenTime(): Boolean = prefs.getBoolean(KEY_SHOW_GLANCE_SCREEN_TIME, true)
+
+    fun setShowGlanceScreenTime(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_GLANCE_SCREEN_TIME, show).apply()
+    }
+
+    fun getShowGlanceDuolingo(): Boolean = prefs.getBoolean(KEY_SHOW_GLANCE_DUOLINGO, true)
+
+    fun setShowGlanceDuolingo(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_GLANCE_DUOLINGO, show).apply()
+    }
+
+    fun getShowGlanceWeather(): Boolean = prefs.getBoolean(KEY_SHOW_GLANCE_WEATHER, true)
+
+    fun setShowGlanceWeather(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_GLANCE_WEATHER, show).apply()
+    }
+
+    fun getShowGlanceUpNext(): Boolean = prefs.getBoolean(KEY_SHOW_GLANCE_UP_NEXT, true)
+
+    fun setShowGlanceUpNext(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_GLANCE_UP_NEXT, show).apply()
+    }
+
     // Theme/wallpaper sync with the server hub (dotfiles/scripts/theme-sync) --
     // see dev.rileyboughner.launcher.theme.ThemeSyncRepository for the client.
     // Default off, matching the workstation watcher's own default-off.
@@ -264,6 +299,11 @@ class SettingsRepository(context: Context) {
         private const val KEY_HOME_ASSISTANT_TOKEN = "home_assistant_token"
         private const val KEY_DUOLINGO_USERNAME = "duolingo_username"
         private const val KEY_SHOW_GLANCE_INFO = "show_glance_info"
+        private const val KEY_SHOW_GLANCE_SLEEP = "show_glance_sleep"
+        private const val KEY_SHOW_GLANCE_SCREEN_TIME = "show_glance_screen_time"
+        private const val KEY_SHOW_GLANCE_DUOLINGO = "show_glance_duolingo"
+        private const val KEY_SHOW_GLANCE_WEATHER = "show_glance_weather"
+        private const val KEY_SHOW_GLANCE_UP_NEXT = "show_glance_up_next"
         private const val KEY_FAVORITE_VISIBLE_PREFIX = "favorite_visible_"
         private const val KEY_MAIN_PAGE_FAVORITES = "main_page_favorites_v1"
         private const val KEY_SYNC_ENABLED = "theme_sync_enabled"

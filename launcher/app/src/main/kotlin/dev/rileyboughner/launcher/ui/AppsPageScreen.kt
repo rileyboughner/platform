@@ -109,6 +109,13 @@ fun AppsPageScreen(
     val coroutineScope = rememberCoroutineScope()
     val allApps = remember { appListRepository.getLaunchableApps() }
     var showGlanceInfo by remember { mutableStateOf(settingsRepository.getShowGlanceInfo()) }
+    // Per-line glance toggles (Settings → Main page), same read-on-resume
+    // pattern as the master toggle above — all default to true.
+    var showGlanceSleep by remember { mutableStateOf(settingsRepository.getShowGlanceSleep()) }
+    var showGlanceScreenTime by remember { mutableStateOf(settingsRepository.getShowGlanceScreenTime()) }
+    var showGlanceDuolingo by remember { mutableStateOf(settingsRepository.getShowGlanceDuolingo()) }
+    var showGlanceWeather by remember { mutableStateOf(settingsRepository.getShowGlanceWeather()) }
+    var showGlanceUpNext by remember { mutableStateOf(settingsRepository.getShowGlanceUpNext()) }
     var visibleFavorites by remember(allApps) {
         mutableStateOf(resolveVisibleFavorites(allApps, settingsRepository))
     }
@@ -171,6 +178,11 @@ fun AppsPageScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 showGlanceInfo = settingsRepository.getShowGlanceInfo()
+                showGlanceSleep = settingsRepository.getShowGlanceSleep()
+                showGlanceScreenTime = settingsRepository.getShowGlanceScreenTime()
+                showGlanceDuolingo = settingsRepository.getShowGlanceDuolingo()
+                showGlanceWeather = settingsRepository.getShowGlanceWeather()
+                showGlanceUpNext = settingsRepository.getShowGlanceUpNext()
                 visibleFavorites = resolveVisibleFavorites(allApps, settingsRepository)
                 coroutineScope.launch { HealthConnectRepository.attemptRegistration(context) }
                 if (showGlanceInfo) {
@@ -315,6 +327,11 @@ fun AppsPageScreen(
                     weatherResult = weatherResult,
                     upNextEvent = upNextEvent,
                     showUpNext = calendarPermissionGranted,
+                    showSleep = showGlanceSleep,
+                    showScreenTime = showGlanceScreenTime,
+                    showDuolingo = showGlanceDuolingo,
+                    showWeather = showGlanceWeather,
+                    showUpNextLine = showGlanceUpNext,
                     onSleepClick = {
                         if (sleepResult !is SleepResult.Success) {
                             context.startActivity(Intent(context, SettingsActivity::class.java))
@@ -413,6 +430,11 @@ private fun GlanceSection(
     weatherResult: WeatherResult?,
     upNextEvent: CalendarEvent?,
     showUpNext: Boolean,
+    showSleep: Boolean,
+    showScreenTime: Boolean,
+    showDuolingo: Boolean,
+    showWeather: Boolean,
+    showUpNextLine: Boolean,
     onSleepClick: () -> Unit,
     onScreenTimeClick: () -> Unit,
     onDuolingoClick: () -> Unit,
@@ -421,11 +443,11 @@ private fun GlanceSection(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        GlanceRow(text = formatSleepLine(sleepResult), onClick = onSleepClick)
-        GlanceRow(text = formatScreenTimeLine(screenTimeResult), onClick = onScreenTimeClick)
-        GlanceRow(text = formatDuolingoLine(duolingoResult), onClick = onDuolingoClick)
-        GlanceRow(text = formatWeatherLine(weatherResult), onClick = onWeatherClick)
-        if (showUpNext) {
+        if (showSleep) GlanceRow(text = formatSleepLine(sleepResult), onClick = onSleepClick)
+        if (showScreenTime) GlanceRow(text = formatScreenTimeLine(screenTimeResult), onClick = onScreenTimeClick)
+        if (showDuolingo) GlanceRow(text = formatDuolingoLine(duolingoResult), onClick = onDuolingoClick)
+        if (showWeather) GlanceRow(text = formatWeatherLine(weatherResult), onClick = onWeatherClick)
+        if (showUpNext && showUpNextLine) {
             GlanceRow(text = formatUpNextLine(upNextEvent), onClick = onUpNextClick)
         }
     }
