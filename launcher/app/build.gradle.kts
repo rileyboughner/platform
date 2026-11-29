@@ -26,6 +26,29 @@ val syncThemeColors = tasks.register<Sync>("syncThemeColors") {
 android {
     namespace = "dev.rileyboughner.launcher"
     compileSdk = 34
+    // Stable signing key for the launcher. The debug builds we ship are
+    // signed with this dedicated keystore (not the per-machine debug key),
+    // so an update installs over the previous build instead of failing
+    // with a signature mismatch. The four LAUNCHER_* values live in
+    // ~/.gradle/gradle.properties (never in this repo). If any is missing
+    // the build fails here with a clear error instead of silently
+    // falling back to the debug key.
+    signingConfigs {
+        create("launcher") {
+            val storeFileProp = project.findProperty("LAUNCHER_STORE_FILE") as? String
+                ?: throw GradleException("Missing LAUNCHER_STORE_FILE in ~/.gradle/gradle.properties - the stable launcher signing key is required to build")
+            val storePasswordProp = project.findProperty("LAUNCHER_STORE_PASSWORD") as? String
+                ?: throw GradleException("Missing LAUNCHER_STORE_PASSWORD in ~/.gradle/gradle.properties - the stable launcher signing key is required to build")
+            val keyAliasProp = project.findProperty("LAUNCHER_KEY_ALIAS") as? String
+                ?: throw GradleException("Missing LAUNCHER_KEY_ALIAS in ~/.gradle/gradle.properties - the stable launcher signing key is required to build")
+            val keyPasswordProp = project.findProperty("LAUNCHER_KEY_PASSWORD") as? String
+                ?: throw GradleException("Missing LAUNCHER_KEY_PASSWORD in ~/.gradle/gradle.properties - the stable launcher signing key is required to build")
+            storeFile = project.file(storeFileProp)
+            storePassword = storePasswordProp
+            keyAlias = keyAliasProp
+            keyPassword = keyPasswordProp
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.rileyboughner.launcher"
@@ -58,6 +81,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("launcher")
+        }
         release {
             isMinifyEnabled = false
         }
