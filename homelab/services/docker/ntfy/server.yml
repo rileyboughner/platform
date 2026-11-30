@@ -1,0 +1,6 @@
+base-url: "https://ntfy.rileyboughner.dev"
+listen-http: ":80"
+cache-file: /var/lib/ntfy/cache.db
+auth-file: /var/lib/ntfy/auth.db
+auth-default-access: deny-all
+attachment-cache-dir: /var/lib/ntfy/attachments

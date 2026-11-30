@@ -1,0 +1,20 @@
+services:
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: ntfy
+    networks:
+      - proxy_net
+    ports:
+      - 8083:80
+    volumes:
+      - ${SERVICE_DIRECTORY}/ntfy/data:/var/lib/ntfy
+      - ${SERVICE_DIRECTORY}/ntfy/config:/etc/ntfy:ro
+    environment:
+      - TZ=America/New_York
+    command: serve
+    restart: unless-stopped
+
+networks:
+  proxy_net:
+    external: true
+    name: proxy_net
