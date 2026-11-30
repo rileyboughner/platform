@@ -3122,6 +3122,31 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         property bool tasksLoading: true
         property string tasksError: ""
 
+        // Client-side filter for the task list. "all" shows everything;
+        // the other values narrow the rows without changing the fetch.
+        property string tasksFilter: "all"
+
+        property var taskFilters: [
+            { label: "All", value: "all" },
+            { label: "Overdue", value: "overdue" },
+            { label: "Today", value: "today" },
+            { label: "No due date", value: "nodue" }
+        ]
+
+        property var filteredTasks: {
+            if (tasksFilter === "overdue") return tasksList.filter(function (t) { return t.overdue })
+            if (tasksFilter === "today") return tasksList.filter(function (t) { return !t.overdue && !t.no_due })
+            if (tasksFilter === "nodue") return tasksList.filter(function (t) { return t.no_due })
+            return tasksList
+        }
+
+        function filterEmptyText() {
+            if (tasksFilter === "overdue") return "Nothing overdue."
+            if (tasksFilter === "today") return "Nothing due today."
+            if (tasksFilter === "nodue") return "No tasks without a due date."
+            return "Nothing due today or overdue."
+        }
+
         // Fullscreen mode (task fullscreen key via IPC): sized like the
         // pypr scratchpads (92% of the screen, 4% left/right margins, 40px
         // from the top) instead of filling the whole screen. See
@@ -3251,6 +3276,52 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     todoistPanel.fetchTasks()
                 } else {
                     todoistPanel.tasksError = todoistAddStderr.text.trim() || "Failed to add task"
+                }
+            }
+        }
+
+        Component {
+            id: todoistFilterChipComponent
+
+            Rectangle {
+                id: filterChip
+
+                required property var modelData
+
+                readonly property bool isActive: todoistPanel.tasksFilter === filterChip.modelData.value
+
+                implicitWidth: filterChipText.implicitWidth + 20
+                implicitHeight: 24
+
+                radius: 12
+                color: filterChip.isActive
+                    ? root.colAccent
+                    : (filterChipArea.containsMouse ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.15) : "transparent")
+                border.color: filterChip.isActive ? root.colAccent : root.colMuted
+                border.width: 1
+
+                Text {
+                    id: filterChipText
+
+                    anchors.centerIn: parent
+
+                    text: filterChip.modelData.label
+                    color: filterChip.isActive ? root.colBg : root.colFg
+
+                    font {
+                        family: root.fontFamily
+                        pixelSize: root.fontSize - 2
+                        bold: filterChip.isActive
+                    }
+                }
+
+                MouseArea {
+                    id: filterChipArea
+
+                    anchors.fill: parent
+                    hoverEnabled: true
+
+                    onClicked: todoistPanel.tasksFilter = filterChip.modelData.value
                 }
             }
         }
@@ -3447,43 +3518,8 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                         }
                     }
 
-                    Text {
-                        visible: todoistPanel.tasksLoading
-                        text: "Loading…"
-                        color: root.colMuted
-
-                        font {
-                            family: root.fontFamily
-                            pixelSize: root.fontSize
-                        }
-                    }
-
-                    Text {
-                        visible: !todoistPanel.tasksLoading
-                            && todoistPanel.tasksList.length === 0
-                            && todoistPanel.tasksError.length === 0
-
-                        text: "Nothing due today or overdue."
-                        color: root.colMuted
-
-                        font {
-                            family: root.fontFamily
-                            pixelSize: root.fontSize
-                        }
-                    }
-
-                    Column {
-                        visible: !todoistPanel.tasksLoading
-
-                        width: tasksContent.width
-                        spacing: 4
-
-                        Repeater {
-                            model: todoistPanel.tasksList
-                            delegate: todoistTaskRowComponent
-                        }
-                    }
-
+                    // Add-task form: first thing at the top, above the
+                    // filter chips and the task list.
                     Column {
                         width: tasksContent.width
                         spacing: 6
@@ -3574,6 +3610,54 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Filter chips: narrow the rows client-side.
+                    RowLayout {
+                        width: tasksContent.width
+                        spacing: 6
+
+                        Repeater {
+                            model: todoistPanel.taskFilters
+                            delegate: todoistFilterChipComponent
+                        }
+                    }
+
+                    Text {
+                        visible: todoistPanel.tasksLoading
+                        text: "Loading…"
+                        color: root.colMuted
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                        }
+                    }
+
+                    Text {
+                        visible: !todoistPanel.tasksLoading
+                            && todoistPanel.filteredTasks.length === 0
+                            && todoistPanel.tasksError.length === 0
+
+                        text: todoistPanel.filterEmptyText()
+                        color: root.colMuted
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                        }
+                    }
+
+                    Column {
+                        visible: !todoistPanel.tasksLoading
+
+                        width: tasksContent.width
+                        spacing: 4
+
+                        Repeater {
+                            model: todoistPanel.filteredTasks
+                            delegate: todoistTaskRowComponent
                         }
                     }
                 }
