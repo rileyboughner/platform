@@ -89,6 +89,10 @@ property string fontFamily: "JetBrainsMono Nerd Font"
     property int tasksOverdueCount: 0
     property int tasksDueTodayCount: 0
     property bool dotfilesHaveUnstagedChanges: false
+    property string nowPlayingTitle: ""
+    property string nowPlayingArtist: ""
+    property bool nowPlayingIsPlaying: false
+    property bool nowPlayingActive: false
 
     // Display state
     // Wi-Fi scroll mode: 0 = network name, 1 = IP address, 2 = up/down speed
@@ -352,6 +356,64 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         onTriggered: {
             volumeProcess.running = true
         }
+    }
+
+    // ─────────────────────────────────────────────
+    // Weave now playing (Vivaldi MPRIS)
+    // ─────────────────────────────────────────────
+    // Weave plays in Vivaldi and Vivaldi is the only MPRIS player here,
+    // so this IS Weave. Polls playerctl once a second; the bar widget
+    // hides itself when nothing is loaded.
+
+    Process {
+        id: nowPlayingProcess
+
+        command: [
+            "sh",
+            "-c",
+            "s=$(playerctl -p vivaldi status 2>/dev/null || echo Stopped); t=$(playerctl -p vivaldi metadata title 2>/dev/null); a=$(playerctl -p vivaldi metadata artist 2>/dev/null); echo \"$s|$t|$a\""
+        ]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let parts = text.trim().split("|")
+                root.nowPlayingIsPlaying = parts.length > 0 && parts[0] === "Playing"
+                root.nowPlayingTitle = parts.length > 1 ? parts[1] : ""
+                root.nowPlayingArtist = parts.length > 2 ? parts[2] : ""
+                root.nowPlayingActive = root.nowPlayingTitle !== ""
+            }
+        }
+    }
+
+    Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+
+        onTriggered: {
+            nowPlayingProcess.running = true
+        }
+    }
+
+    Process {
+        id: nowPlayingToggleProcess
+        command: ["playerctl", "-p", "vivaldi", "play-pause"]
+    }
+
+    Process {
+        id: nowPlayingPrevProcess
+        command: ["playerctl", "-p", "vivaldi", "previous"]
+    }
+
+    Process {
+        id: nowPlayingNextProcess
+        command: ["playerctl", "-p", "vivaldi", "next"]
+    }
+
+    Process {
+        id: nowPlayingOpenProcess
+        command: ["vivaldi", "https://weave.rileyboughner.dev"]
     }
 
     // ─────────────────────────────────────────────
@@ -6738,6 +6800,71 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         }
 
         // Push right side to the right
+        Item {
+            Layout.fillWidth: true
+        }
+
+        // ─────────────────────────────────────────
+        // Weave now playing
+        // ─────────────────────────────────────────
+
+        RowLayout {
+            visible: root.nowPlayingActive
+            spacing: 6
+
+            MouseArea {
+                Layout.preferredWidth: nowPlayingPrevText.implicitWidth
+                Layout.preferredHeight: nowPlayingPrevText.implicitHeight
+                onClicked: nowPlayingPrevProcess.running = true
+                Text {
+                    id: nowPlayingPrevText
+                    text: "󰒮"
+                    color: root.colMuted
+                    font { family: root.fontFamily; pixelSize: root.fontSize }
+                }
+            }
+
+            MouseArea {
+                Layout.preferredWidth: nowPlayingToggleText.implicitWidth
+                Layout.preferredHeight: nowPlayingToggleText.implicitHeight
+                onClicked: nowPlayingToggleProcess.running = true
+                Text {
+                    id: nowPlayingToggleText
+                    text: root.nowPlayingIsPlaying ? "󰏤" : "󰐊"
+                    color: root.colFg
+                    font { family: root.fontFamily; pixelSize: root.fontSize }
+                }
+            }
+
+            MouseArea {
+                Layout.preferredWidth: nowPlayingNextText.implicitWidth
+                Layout.preferredHeight: nowPlayingNextText.implicitHeight
+                onClicked: nowPlayingNextProcess.running = true
+                Text {
+                    id: nowPlayingNextText
+                    text: "󰒭"
+                    color: root.colMuted
+                    font { family: root.fontFamily; pixelSize: root.fontSize }
+                }
+            }
+
+            MouseArea {
+                Layout.preferredWidth: Math.min(nowPlayingTitleText.implicitWidth, 400)
+                Layout.preferredHeight: nowPlayingTitleText.implicitHeight
+                onClicked: nowPlayingOpenProcess.running = true
+                Text {
+                    id: nowPlayingTitleText
+                    text: root.nowPlayingArtist !== "" ? root.nowPlayingTitle + " \u2014 " + root.nowPlayingArtist : root.nowPlayingTitle
+                    color: root.colAccent
+                    elide: Text.ElideRight
+                    width: Math.min(implicitWidth, 400)
+                    font { family: root.fontFamily; pixelSize: root.fontSize; bold: true }
+                }
+            }
+        }
+
+        // Second spacer: with one on each side the now-playing widget
+        // sits centered between the left and right groups.
         Item {
             Layout.fillWidth: true
         }
