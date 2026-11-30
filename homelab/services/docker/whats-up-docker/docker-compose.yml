@@ -1,0 +1,31 @@
+services:
+  wud:
+    image: ghcr.io/getwud/wud:latest
+    container_name: wud
+    env_file:
+      - .env
+    restart: unless-stopped
+    networks:
+      - proxy_net
+    ports:
+      - "3003:3000"
+    volumes:
+      # Read-only socket: WUD can read container metadata to check for
+      # updates but cannot recreate anything, so this is check-only by
+      # construction. Granting write access is a deliberate future decision.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /mnt/tank/services/whats-up-docker/store:/store
+    environment:
+      - TZ=America/New_York
+      - WUD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock
+      # Check every 6 hours. Hourly would burn most of the anonymous
+      # Docker Hub rate limit (100 manifest requests / 6h) across ~15 Hub images.
+      - WUD_WATCHER_LOCAL_CRON=0 */6 * * *
+      # Check once at startup so the UI is populated immediately.
+      - WUD_WATCHER_LOCAL_WATCHATSTART=true
+      - WUD_WATCHER_LOCAL_WATCHDIGEST=true
+
+networks:
+  proxy_net:
+    external: true
+    name: proxy_net
