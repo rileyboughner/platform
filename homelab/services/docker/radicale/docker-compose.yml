@@ -1,0 +1,17 @@
+services:
+  radicale:
+    image: ghcr.io/kozea/radicale:stable
+    container_name: radicale
+    networks:
+      - proxy_net
+    ports:
+      - 5232:5232
+    volumes:
+      - ${SERVICE_DIRECTORY}/radicale/data:/var/lib/radicale
+      - ${SERVICE_DIRECTORY}/radicale/config:/etc/radicale:ro
+    restart: unless-stopped
+
+networks:
+  proxy_net:
+    external: true
+    name: proxy_net
