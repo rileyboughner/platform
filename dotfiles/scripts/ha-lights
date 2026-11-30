@@ -27,6 +27,8 @@ Commands:
   toggle <entity_id>              Toggle a light on/off
   brightness <entity_id> <0-100>  Set brightness percent
   scene <entity_id>                Activate a scene
+  climate                      Print JSON state of the bedroom thermostat
+  set-temp <entity_id> <45-95>    Set thermostat target temperature
 EOF
 }
 
@@ -104,6 +106,27 @@ cmd_scene() {
         || die "failed to activate scene $entity"
 }
 
+cmd_climate() {
+    local entity="climate.bedroom_thermostat"
+    load_token
+    local resp
+    resp=$(ha_get "/api/states/$entity") \
+        || die "failed to fetch state for $entity (Home Assistant unreachable?)"
+    jq -c '{entity: .entity_id, state: .state, current_temperature: .attributes.current_temperature, temperature: .attributes.temperature, hvac_modes: .attributes.hvac_modes}' <<<"$resp" \
+        || die "failed to parse state for $entity"
+}
+
+cmd_set_temp() {
+    local entity="${1:-}" temp="${2:-}"
+    [ -n "$entity" ] && [ -n "$temp" ] || { usage; exit 1; }
+    [[ "$temp" =~ ^[0-9]+$ ]] && [ "$temp" -ge 45 ] && [ "$temp" -le 95 ] \
+        || die "temperature must be an integer 45-95"
+    load_token
+    ha_post "/api/services/climate/set_temperature" \
+        "$(jq -n --arg e "$entity" --argjson t "$temp" '{entity_id: $e, temperature: $t}')" \
+        || die "failed to set temperature for $entity"
+}
+
 case "${1:-}" in
     states)
         shift
@@ -120,6 +143,14 @@ case "${1:-}" in
     scene)
         shift
         cmd_scene "$@"
+        ;;
+    climate)
+        shift
+        cmd_climate "$@"
+        ;;
+    set-temp)
+        shift
+        cmd_set_temp "$@"
         ;;
     *)
         usage

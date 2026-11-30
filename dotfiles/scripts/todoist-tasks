@@ -112,15 +112,16 @@ cmd_tasks() {
     out=$(jq -n --arg today "$today" --argjson projects "$projects_json" --argjson tasks "$tasks_json" '
         def key: (.due.date // ((.due.datetime // "")[0:10]));
         $tasks
-        | map(select(.due != null and key != "" and (key <= $today)))
-        | sort_by(.due.datetime // .due.date // "")
+        | map(select(.due == null or key == "" or (key <= $today)))
+        | sort_by([(.due == null), (.due.datetime // .due.date // "")])
         | map({
             id: .id,
             content: .content,
             project: ($projects[.project_id] // "Inbox"),
             due: (.due.datetime // .due.date // ""),
             has_time: ((.due.datetime // "") != ""),
-            overdue: (key < $today)
+            no_due: (.due == null),
+            overdue: ((key != "") and (key < $today))
           })
     ')
     printf '%s' "$out" | save_cache
@@ -138,15 +139,16 @@ cmd_refresh() {
     out=$(jq -n --arg today "$today" --argjson projects "$projects_json" --argjson tasks "$tasks_json" '
         def key: (.due.date // ((.due.datetime // "")[0:10]));
         $tasks
-        | map(select(.due != null and key != "" and (key <= $today)))
-        | sort_by(.due.datetime // .due.date // "")
+        | map(select(.due == null or key == "" or (key <= $today)))
+        | sort_by([(.due == null), (.due.datetime // .due.date // "")])
         | map({
             id: .id,
             content: .content,
             project: ($projects[.project_id] // "Inbox"),
             due: (.due.datetime // .due.date // ""),
             has_time: ((.due.datetime // "") != ""),
-            overdue: (key < $today)
+            no_due: (.due == null),
+            overdue: ((key != "") and (key < $today))
           })
     ')
     printf '%s' "$out" | save_cache

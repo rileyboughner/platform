@@ -2407,6 +2407,10 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         property bool lightsLoading: true
         property string lightsError: ""
 
+        property var thermostatState: ({})
+        property bool thermostatLoading: true
+        property string thermostatError: ""
+
         property var livingRoomLights: [
             { name: "Main Lights", entity: "light.main_lights" },
             { name: "Living Room Lamp", entity: "light.living_room_lamp" },
@@ -2440,9 +2444,18 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             lightsStatesProcess.running = true
         }
 
+        function fetchThermostat() {
+            thermostatStateProcess.running = true
+        }
+
         function runLightsAction(args) {
             lightsActionProcess.command = args
             lightsActionProcess.running = true
+        }
+
+        function setThermostatTemp(temp) {
+            thermostatActionProcess.command = ["ha-lights", "set-temp", "climate.bedroom_thermostat", String(temp)]
+            thermostatActionProcess.running = true
         }
 
         WlrLayershell.layer: WlrLayer.Top
@@ -2464,6 +2477,9 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                 sidePanel.lightsError = ""
                 sidePanel.lightsLoading = true
                 sidePanel.fetchLightsState()
+                sidePanel.thermostatError = ""
+                sidePanel.thermostatLoading = true
+                sidePanel.fetchThermostat()
             }
         }
 
@@ -2510,6 +2526,50 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     sidePanel.lightsError = firstLine || "ha-lights action failed"
                 }
                 sidePanel.fetchLightsState()
+            }
+        }
+
+        Process {
+            id: thermostatStateProcess
+
+            command: ["ha-lights", "climate"]
+
+            stdout: StdioCollector {
+                id: thermostatStateStdout
+            }
+            stderr: StdioCollector {
+                id: thermostatStateStderr
+            }
+
+            onExited: (exitCode) => {
+                sidePanel.thermostatLoading = false
+                if (exitCode === 0) {
+                    try {
+                        sidePanel.thermostatState = JSON.parse(thermostatStateStdout.text)
+                        sidePanel.thermostatError = ""
+                    } catch (error) {
+                        sidePanel.thermostatError = "Failed to parse thermostat state"
+                    }
+                } else {
+                    const firstLine = thermostatStateStderr.text.trim().split("\n")[0]
+                    sidePanel.thermostatError = firstLine || "ha-lights climate failed"
+                }
+            }
+        }
+
+        Process {
+            id: thermostatActionProcess
+
+            stderr: StdioCollector {
+                id: thermostatActionStderr
+            }
+
+            onExited: (exitCode) => {
+                if (exitCode !== 0) {
+                    const firstLine = thermostatActionStderr.text.trim().split("\n")[0]
+                    sidePanel.thermostatError = firstLine || "ha-lights set-temp failed"
+                }
+                sidePanel.fetchThermostat()
             }
         }
 
@@ -2905,6 +2965,146 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                                 delegate: sceneButtonComponent
                             }
                         }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: root.colMuted
+                            opacity: 0.4
+                        }
+
+                        Text {
+                            text: "Thermostat"
+                            topPadding: 10
+                            color: root.colAccent
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize
+                                bold: true
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: 8
+
+                            Text {
+                                Layout.preferredWidth: 92
+                                text: "Bedroom"
+                                elide: Text.ElideRight
+                                color: sidePanel.thermostatState.temperature !== undefined ? root.colFg : root.colMuted
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 1
+                                }
+                            }
+
+                            Text {
+                                text: sidePanel.thermostatState.current_temperature !== undefined
+                                    ? (sidePanel.thermostatState.current_temperature + "\u00b0 now (" + sidePanel.thermostatState.state + ")")
+                                    : "unknown"
+                                color: root.colMuted
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 1
+                                }
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+                                radius: 6
+                                color: "transparent"
+                                border.color: root.colAccent
+                                border.width: 1
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "-"
+                                    color: root.colFg
+
+                                    font {
+                                        family: root.fontFamily
+                                        pixelSize: root.fontSize
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: sidePanel.thermostatState.temperature !== undefined
+
+                                    onClicked: {
+                                        const cur = sidePanel.thermostatState.temperature
+                                        const next = Math.max(45, Math.min(95, Math.round(cur) - 1))
+                                        if (next !== cur) sidePanel.setThermostatTemp(next)
+                                    }
+                                }
+                            }
+
+                            Text {
+                                Layout.preferredWidth: 44
+                                horizontalAlignment: Text.AlignHCenter
+                                text: sidePanel.thermostatState.temperature !== undefined
+                                    ? (sidePanel.thermostatState.temperature + "\u00b0")
+                                    : "--"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                    bold: true
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+                                radius: 6
+                                color: "transparent"
+                                border.color: root.colAccent
+                                border.width: 1
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "+"
+                                    color: root.colFg
+
+                                    font {
+                                        family: root.fontFamily
+                                        pixelSize: root.fontSize
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: sidePanel.thermostatState.temperature !== undefined
+
+                                    onClicked: {
+                                        const cur = sidePanel.thermostatState.temperature
+                                        const next = Math.max(45, Math.min(95, Math.round(cur) + 1))
+                                        if (next !== cur) sidePanel.setThermostatTemp(next)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: sidePanel.thermostatError.length > 0
+                            text: sidePanel.thermostatError
+                            color: root.colRed
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize - 2
+                            }
+                        }
                     }
                 }
             }
@@ -2912,7 +3112,7 @@ property string fontFamily: "JetBrainsMono Nerd Font"
     }
 
     // ─────────────────────────────────────────────
-    // Todoist Panel (today + overdue tasks)
+    // Todoist Panel (today + overdue + undated tasks)
     // ─────────────────────────────────────────────
 
     PanelWindow {
@@ -2950,6 +3150,9 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         // has_time tasks carry a full ISO datetime; date-only tasks are
         // just "Today" / "Overdue" since there's no time to show.
         function formatDue(task) {
+            if (task.no_due) {
+                return "No due date"
+            }
             if (task.has_time) {
                 const d = new Date(task.due)
                 const label = isNaN(d.getTime()) ? task.due : Qt.formatDateTime(d, "h:mm AP")
