@@ -6849,15 +6849,17 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             }
 
             MouseArea {
-                Layout.preferredWidth: Math.min(nowPlayingTitleText.implicitWidth, 400)
+                Layout.preferredWidth: Math.min(nowPlayingTitleText.implicitWidth, 280)
                 Layout.preferredHeight: nowPlayingTitleText.implicitHeight
+                clip: true
                 onClicked: nowPlayingOpenProcess.running = true
                 Text {
                     id: nowPlayingTitleText
                     text: root.nowPlayingArtist !== "" ? root.nowPlayingTitle + " \u2014 " + root.nowPlayingArtist : root.nowPlayingTitle
                     color: root.colAccent
                     elide: Text.ElideRight
-                    width: Math.min(implicitWidth, 400)
+                    clip: true
+                    width: Math.min(implicitWidth, 280)
                     font { family: root.fontFamily; pixelSize: root.fontSize; bold: true }
                 }
             }
