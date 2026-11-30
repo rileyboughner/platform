@@ -1,0 +1,46 @@
+#!/bin/sh
+# Toggle animated gradient window borders on and off.
+# Persists the value to ~/.cache/hyprland/border-animation, the single
+# source of truth read by hyprland.lua on every Hyprland reload, and
+# applies it live with hyprctl eval (hyprctl keyword is rejected by the
+# Lua config parser, so eval is the live equivalent: it applies instantly
+# with no reload).
+# On (1): active border is the theme gradient (color4 + color5, 45deg),
+# which Hyprland animates. Off (0): active border is the solid theme
+# accent (color4). The inactive border is untouched either way.
+# Prints the new value on stdout: 1 for on, 0 for off.
+set -eu
+
+STATE="$HOME/.cache/hyprland/border-animation"
+COLORS="$HOME/.cache/wal/colors.json"
+
+current=1
+if [ -f "$STATE" ]; then
+    v=$(tr -d '[:space:]' < "$STATE" 2>/dev/null || true)
+    case "$v" in
+        0|1) current="$v" ;;
+    esac
+fi
+
+if [ "$current" = "1" ]; then
+    next=0
+else
+    next=1
+fi
+
+# Theme colors from pywal (same source hyprland.lua reads).
+c4=$(jq -r '.colors.color4 // "#c9c9c9"' "$COLORS" 2>/dev/null | tr -d '#' | tr 'A-F' 'a-f')
+c5=$(jq -r '.colors.color5 // "#9a9a9a"' "$COLORS" 2>/dev/null | tr -d '#' | tr 'A-F' 'a-f')
+[ -n "$c4" ] || c4="c9c9c9"
+[ -n "$c5" ] || c5="9a9a9a"
+
+mkdir -p "$(dirname "$STATE")"
+printf '%s\n' "$next" > "$STATE"
+
+if [ "$next" = "1" ]; then
+    hyprctl eval "hl.config({general = {col = {active_border = {colors = {\"rgba(${c4}ee)\", \"rgba(${c5}ee)\"}, angle = 45}, nogroup_border_active = {colors = {\"rgba(${c4}ee)\", \"rgba(${c5}ee)\"}, angle = 45}}}})" >/dev/null 2>&1 || true
+else
+    hyprctl eval "hl.config({general = {col = {active_border = \"rgba(${c4}ee)\", nogroup_border_active = \"rgba(${c4}ee)\"}}})" >/dev/null 2>&1 || true
+fi
+
+printf '%s\n' "$next"

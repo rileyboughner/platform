@@ -5813,6 +5813,8 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         property string currentTheme: ""
         property int cornersRounding: 10
         property bool animationsEnabled: true
+        property int borderSize: 2
+        property bool borderAnimationEnabled: true
         property string settingsError: ""
 
         function refreshThemes() {
@@ -5826,6 +5828,22 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         }
         function refreshAnimationsState() {
             settingsAnimationsStateProcess.running = true
+        }
+        function refreshBorderSizeState() {
+            settingsBorderSizeStateProcess.running = true
+        }
+        function refreshBorderAnimationState() {
+            settingsBorderAnimationStateProcess.running = true
+        }
+        function setBorderSize(v) {
+            settingsBorderSizeSetProcess.command = [
+                Quickshell.env("HOME") + "/.platform/dotfiles/scripts/border-size",
+                String(v)
+            ]
+            settingsBorderSizeSetProcess.running = true
+        }
+        function toggleBorderAnimation() {
+            settingsBorderAnimationToggleProcess.running = true
         }
         function applyTheme(name) {
             // Theme rows toggle: clicking a preset applies it, clicking
@@ -5866,6 +5884,8 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                 settingsPanel.refreshThemeState()
                 settingsPanel.refreshCornersState()
                 settingsPanel.refreshAnimationsState()
+                settingsPanel.refreshBorderSizeState()
+                settingsPanel.refreshBorderAnimationState()
             }
         }
 
@@ -5978,6 +5998,68 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     if (!isNaN(v)) settingsPanel.animationsEnabled = v !== 0
                 } else {
                     settingsPanel.settingsError = "animations toggle failed"
+                }
+            }
+        }
+
+        Process {
+            id: settingsBorderSizeStateProcess
+
+            command: ["sh", "-c", "cat \"$HOME/.cache/hyprland/border-size\" 2>/dev/null || echo 2"]
+
+            stdout: StdioCollector {
+                onStreamFinished: {
+                    const v = parseInt(text.trim(), 10)
+                    settingsPanel.borderSize = isNaN(v) ? 2 : Math.max(0, Math.min(5, v))
+                }
+            }
+        }
+
+        Process {
+            id: settingsBorderSizeSetProcess
+
+            stdout: StdioCollector {
+                id: settingsBorderSizeSetStdout
+            }
+
+            onExited: (exitCode) => {
+                if (exitCode === 0) {
+                    const v = parseInt(settingsBorderSizeSetStdout.text.trim(), 10)
+                    if (!isNaN(v)) settingsPanel.borderSize = Math.max(0, Math.min(5, v))
+                } else {
+                    settingsPanel.settingsError = "border size failed"
+                }
+            }
+        }
+
+        Process {
+            id: settingsBorderAnimationStateProcess
+
+            command: ["sh", "-c", "cat \"$HOME/.cache/hyprland/border-animation\" 2>/dev/null || echo 1"]
+
+            stdout: StdioCollector {
+                onStreamFinished: {
+                    const v = parseInt(text.trim(), 10)
+                    settingsPanel.borderAnimationEnabled = isNaN(v) ? true : v !== 0
+                }
+            }
+        }
+
+        Process {
+            id: settingsBorderAnimationToggleProcess
+
+            command: [Quickshell.env("HOME") + "/.platform/dotfiles/scripts/border-animation-toggle"]
+
+            stdout: StdioCollector {
+                id: settingsBorderAnimationToggleStdout
+            }
+
+            onExited: (exitCode) => {
+                if (exitCode === 0) {
+                    const v = parseInt(settingsBorderAnimationToggleStdout.text.trim(), 10)
+                    if (!isNaN(v)) settingsPanel.borderAnimationEnabled = v !== 0
+                } else {
+                    settingsPanel.settingsError = "border animation toggle failed"
                 }
             }
         }
@@ -6231,6 +6313,179 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                         MouseArea {
                             anchors.fill: parent
                             onClicked: settingsPanel.toggleAnimations()
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: root.colMuted
+                        opacity: 0.4
+                    }
+
+                    Text {
+                        text: "Border size"
+                        topPadding: 6
+                        color: root.colAccent
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                            bold: true
+                        }
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 92
+                            text: "Width"
+                            elide: Text.ElideRight
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize - 1
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            radius: 6
+                            color: "transparent"
+                            border.color: root.colAccent
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "-"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: settingsPanel.borderSize > 0
+
+                                onClicked: settingsPanel.setBorderSize(settingsPanel.borderSize - 1)
+                            }
+                        }
+
+                        Text {
+                            Layout.preferredWidth: 44
+                            horizontalAlignment: Text.AlignHCenter
+                            text: settingsPanel.borderSize + "px"
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize
+                                bold: true
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            radius: 6
+                            color: "transparent"
+                            border.color: root.colAccent
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: settingsPanel.borderSize < 5
+
+                                onClicked: settingsPanel.setBorderSize(settingsPanel.borderSize + 1)
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: root.colMuted
+                        opacity: 0.4
+                    }
+
+                    Text {
+                        text: "Animated borders"
+                        topPadding: 6
+                        color: root.colAccent
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                            bold: true
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 34
+                        color: "transparent"
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            text: settingsPanel.borderAnimationEnabled ? "On" : "Off"
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            width: 38
+                            height: 20
+                            radius: 10
+
+                            color: settingsPanel.borderAnimationEnabled ? root.colAccent : "transparent"
+                            border.color: settingsPanel.borderAnimationEnabled ? root.colAccent : root.colMuted
+                            border.width: 1
+
+                            Rectangle {
+                                width: 14
+                                height: 14
+                                radius: 7
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: settingsPanel.borderAnimationEnabled ? parent.width - width - 3 : 3
+
+                                color: settingsPanel.borderAnimationEnabled ? root.colBg : root.colMuted
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: settingsPanel.toggleBorderAnimation()
                         }
                     }
 

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Set Hyprland window border width (0-5 px).
+# Persists the value to ~/.cache/hyprland/border-size, the single source of
+# truth read by hyprland.lua on every Hyprland reload, and applies it live
+# with hyprctl eval (hyprctl keyword is rejected by the Lua config parser,
+# so eval is the live equivalent: it applies instantly with no reload).
+# Usage: border-size <0-5>   (sets the value, prints the new value)
+#        border-size         (prints the current value)
+set -eu
+
+STATE="$HOME/.cache/hyprland/border-size"
+
+current=2
+if [ -f "$STATE" ]; then
+    v=$(tr -d '[:space:]' < "$STATE" 2>/dev/null || true)
+    case "$v" in
+        0|1|2|3|4|5) current="$v" ;;
+    esac
+fi
+
+if [ $# -ge 1 ]; then
+    case "$1" in
+        0|1|2|3|4|5) next="$1" ;;
+        *) echo "border-size: value must be 0-5" >&2; exit 1 ;;
+    esac
+    mkdir -p "$(dirname "$STATE")"
+    printf '%s\n' "$next" > "$STATE"
+    hyprctl eval "hl.config({general = {border_size = $next}})" >/dev/null 2>&1 || true
+    printf '%s\n' "$next"
+else
+    printf '%s\n' "$current"
+fi

@@ -54,6 +54,59 @@ do
 	end
 end
 
+-- Window border width, persisted in ~/.cache/hyprland/border-size. Same
+-- pattern as corner rounding: the settings panel stepper writes it and
+-- applies it live with hyprctl, and this read picks it up on every
+-- Hyprland reload or rebuild. The file holds just the value in pixels,
+-- 0-5. Defaults to 2 when the file is missing or invalid.
+local borderSize = 2
+do
+	local f = io.open(os.getenv("HOME") .. "/.cache/hyprland/border-size", "r")
+	if f then
+		local v = tonumber(f:read("*l"))
+		if v ~= nil and v >= 0 and v <= 5 then
+			borderSize = math.floor(v)
+		end
+		f:close()
+	end
+end
+
+-- Animated gradient window borders, persisted in
+-- ~/.cache/hyprland/border-animation. Same pattern as the animations
+-- toggle: the settings panel toggle writes it and applies it live with
+-- hyprctl, and this read picks it up on every Hyprland reload or
+-- rebuild. The file holds just the value: 1 for the animated gradient
+-- (color4 + color5, 45deg), 0 for the solid theme accent (color4).
+-- Defaults to on when the file is missing or invalid.
+local borderAnimationEnabled = true
+do
+	local f = io.open(os.getenv("HOME") .. "/.cache/hyprland/border-animation", "r")
+	if f then
+		local v = tonumber(f:read("*l"))
+		if v ~= nil then
+			borderAnimationEnabled = v ~= 0
+		end
+		f:close()
+	end
+end
+
+-- Active border style, chosen by the border animation setting above.
+local activeBorder
+local nogroupBorderActive
+if borderAnimationEnabled then
+	activeBorder = {
+		colors = { "rgba(" .. colors.color4:sub(2) .. "ee)", "rgba(" .. colors.color5:sub(2) .. "ee)" },
+		angle = 45,
+	}
+	nogroupBorderActive = {
+		colors = { "rgba(" .. colors.color4:sub(2) .. "ee)", "rgba(" .. colors.color5:sub(2) .. "ee)" },
+		angle = 45,
+	}
+else
+	activeBorder = "rgba(" .. colors.color4:sub(2) .. "ee)"
+	nogroupBorderActive = "rgba(" .. colors.color4:sub(2) .. "ee)"
+end
+
 ------------------
 ---- MONITORS ----
 ------------------
@@ -135,23 +188,17 @@ hl.config({
 		gaps_in = 5,
 		gaps_out = 20,
 
-		border_size = 2,
+		border_size = borderSize,
 
 		col = {
-			active_border = {
-				colors = { "rgba(" .. colors.color4:sub(2) .. "ee)", "rgba(" .. colors.color5:sub(2) .. "ee)" },
-				angle = 45,
-			},
+			active_border = activeBorder,
 			inactive_border = "rgba(" .. colors.color8:sub(2) .. "aa)",
 
 			-- Pyprland denies grouping on scratchpad windows, which makes
 			-- Hyprland render them with col.nogroup_border(_active) instead of
 			-- the normal active/inactive border. Mirror those here so
 			-- scratchpads (kitty-dropterm, etc.) still match the pywal theme.
-			nogroup_border_active = {
-				colors = { "rgba(" .. colors.color4:sub(2) .. "ee)", "rgba(" .. colors.color5:sub(2) .. "ee)" },
-				angle = 45,
-			},
+			nogroup_border_active = nogroupBorderActive,
 			nogroup_border = "rgba(" .. colors.color8:sub(2) .. "aa)",
 		},
 
