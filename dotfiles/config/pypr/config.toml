@@ -79,3 +79,12 @@ position = "4% 40px"
 animation = ""
 process_tracking = false
 lazy = true
+
+[scratchpads.weave]
+command = "vivaldi --app=https://weave.rileyboughner.dev"
+class = "vivaldi-weave.rileyboughner.dev__-Default"
+size = "92% 92%"
+position = "4% 40px"
+animation = ""
+process_tracking = false
+lazy = true
