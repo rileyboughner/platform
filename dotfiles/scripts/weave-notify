@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# weave-notify: desktop notification when the Weave song switches.
+# Weave plays in Vivaldi and Vivaldi is the only MPRIS player on this
+# machine, so the Vivaldi MPRIS session IS Weave in practice. Polls
+# playerctl every 2s and notifies only when a *different* track starts
+# playing -- no spam on pause/resume, seek, or every poll.
+set -u
+
+last=""
+while true; do
+    status=$(playerctl -p vivaldi status 2>/dev/null || echo "Stopped")
+    if [ "$status" = "Playing" ]; then
+        title=$(playerctl -p vivaldi metadata title 2>/dev/null)
+        artist=$(playerctl -p vivaldi metadata artist 2>/dev/null)
+        key="$title|$artist"
+        if [ -n "$title" ] && [ "$key" != "$last" ]; then
+            if [ -n "$artist" ]; then
+                notify-send "Now playing" "$title — $artist"
+            else
+                notify-send "Now playing" "$title"
+            fi
+            last="$key"
+        fi
+    fi
+    sleep 2
+done

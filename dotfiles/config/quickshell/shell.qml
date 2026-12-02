@@ -89,6 +89,10 @@ property string fontFamily: "JetBrainsMono Nerd Font"
     property int tasksOverdueCount: 0
     property int tasksDueTodayCount: 0
     property bool dotfilesHaveUnstagedChanges: false
+    property string nowPlayingTitle: ""
+    property string nowPlayingArtist: ""
+    property bool nowPlayingIsPlaying: false
+    property bool nowPlayingActive: false
 
     // Display state
     // Wi-Fi scroll mode: 0 = network name, 1 = IP address, 2 = up/down speed
@@ -352,6 +356,64 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         onTriggered: {
             volumeProcess.running = true
         }
+    }
+
+    // ─────────────────────────────────────────────
+    // Weave now playing (Vivaldi MPRIS)
+    // ─────────────────────────────────────────────
+    // Weave plays in Vivaldi and Vivaldi is the only MPRIS player here,
+    // so this IS Weave. Polls playerctl once a second; the bar widget
+    // hides itself when nothing is loaded.
+
+    Process {
+        id: nowPlayingProcess
+
+        command: [
+            "sh",
+            "-c",
+            "s=$(playerctl -p vivaldi status 2>/dev/null || echo Stopped); t=$(playerctl -p vivaldi metadata title 2>/dev/null); a=$(playerctl -p vivaldi metadata artist 2>/dev/null); echo \"$s|$t|$a\""
+        ]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let parts = text.trim().split("|")
+                root.nowPlayingIsPlaying = parts.length > 0 && parts[0] === "Playing"
+                root.nowPlayingTitle = parts.length > 1 ? parts[1] : ""
+                root.nowPlayingArtist = parts.length > 2 ? parts[2] : ""
+                root.nowPlayingActive = root.nowPlayingTitle !== ""
+            }
+        }
+    }
+
+    Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+
+        onTriggered: {
+            nowPlayingProcess.running = true
+        }
+    }
+
+    Process {
+        id: nowPlayingToggleProcess
+        command: ["playerctl", "-p", "vivaldi", "play-pause"]
+    }
+
+    Process {
+        id: nowPlayingPrevProcess
+        command: ["playerctl", "-p", "vivaldi", "previous"]
+    }
+
+    Process {
+        id: nowPlayingNextProcess
+        command: ["playerctl", "-p", "vivaldi", "next"]
+    }
+
+    Process {
+        id: nowPlayingOpenProcess
+        command: ["vivaldi", "https://weave.rileyboughner.dev"]
     }
 
     // ─────────────────────────────────────────────
@@ -2407,6 +2469,10 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         property bool lightsLoading: true
         property string lightsError: ""
 
+        property var thermostatState: ({})
+        property bool thermostatLoading: true
+        property string thermostatError: ""
+
         property var livingRoomLights: [
             { name: "Main Lights", entity: "light.main_lights" },
             { name: "Living Room Lamp", entity: "light.living_room_lamp" },
@@ -2440,9 +2506,18 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             lightsStatesProcess.running = true
         }
 
+        function fetchThermostat() {
+            thermostatStateProcess.running = true
+        }
+
         function runLightsAction(args) {
             lightsActionProcess.command = args
             lightsActionProcess.running = true
+        }
+
+        function setThermostatTemp(temp) {
+            thermostatActionProcess.command = ["ha-lights", "set-temp", "climate.bedroom_thermostat", String(temp)]
+            thermostatActionProcess.running = true
         }
 
         WlrLayershell.layer: WlrLayer.Top
@@ -2464,6 +2539,9 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                 sidePanel.lightsError = ""
                 sidePanel.lightsLoading = true
                 sidePanel.fetchLightsState()
+                sidePanel.thermostatError = ""
+                sidePanel.thermostatLoading = true
+                sidePanel.fetchThermostat()
             }
         }
 
@@ -2510,6 +2588,50 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     sidePanel.lightsError = firstLine || "ha-lights action failed"
                 }
                 sidePanel.fetchLightsState()
+            }
+        }
+
+        Process {
+            id: thermostatStateProcess
+
+            command: ["ha-lights", "climate"]
+
+            stdout: StdioCollector {
+                id: thermostatStateStdout
+            }
+            stderr: StdioCollector {
+                id: thermostatStateStderr
+            }
+
+            onExited: (exitCode) => {
+                sidePanel.thermostatLoading = false
+                if (exitCode === 0) {
+                    try {
+                        sidePanel.thermostatState = JSON.parse(thermostatStateStdout.text)
+                        sidePanel.thermostatError = ""
+                    } catch (error) {
+                        sidePanel.thermostatError = "Failed to parse thermostat state"
+                    }
+                } else {
+                    const firstLine = thermostatStateStderr.text.trim().split("\n")[0]
+                    sidePanel.thermostatError = firstLine || "ha-lights climate failed"
+                }
+            }
+        }
+
+        Process {
+            id: thermostatActionProcess
+
+            stderr: StdioCollector {
+                id: thermostatActionStderr
+            }
+
+            onExited: (exitCode) => {
+                if (exitCode !== 0) {
+                    const firstLine = thermostatActionStderr.text.trim().split("\n")[0]
+                    sidePanel.thermostatError = firstLine || "ha-lights set-temp failed"
+                }
+                sidePanel.fetchThermostat()
             }
         }
 
@@ -2905,6 +3027,146 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                                 delegate: sceneButtonComponent
                             }
                         }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: root.colMuted
+                            opacity: 0.4
+                        }
+
+                        Text {
+                            text: "Thermostat"
+                            topPadding: 10
+                            color: root.colAccent
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize
+                                bold: true
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: 8
+
+                            Text {
+                                Layout.preferredWidth: 92
+                                text: "Bedroom"
+                                elide: Text.ElideRight
+                                color: sidePanel.thermostatState.temperature !== undefined ? root.colFg : root.colMuted
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 1
+                                }
+                            }
+
+                            Text {
+                                text: sidePanel.thermostatState.current_temperature !== undefined
+                                    ? (sidePanel.thermostatState.current_temperature + "\u00b0 now (" + sidePanel.thermostatState.state + ")")
+                                    : "unknown"
+                                color: root.colMuted
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 1
+                                }
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+                                radius: 6
+                                color: "transparent"
+                                border.color: root.colAccent
+                                border.width: 1
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "-"
+                                    color: root.colFg
+
+                                    font {
+                                        family: root.fontFamily
+                                        pixelSize: root.fontSize
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: sidePanel.thermostatState.temperature !== undefined
+
+                                    onClicked: {
+                                        const cur = sidePanel.thermostatState.temperature
+                                        const next = Math.max(45, Math.min(95, Math.round(cur) - 1))
+                                        if (next !== cur) sidePanel.setThermostatTemp(next)
+                                    }
+                                }
+                            }
+
+                            Text {
+                                Layout.preferredWidth: 44
+                                horizontalAlignment: Text.AlignHCenter
+                                text: sidePanel.thermostatState.temperature !== undefined
+                                    ? (sidePanel.thermostatState.temperature + "\u00b0")
+                                    : "--"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                    bold: true
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+                                radius: 6
+                                color: "transparent"
+                                border.color: root.colAccent
+                                border.width: 1
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "+"
+                                    color: root.colFg
+
+                                    font {
+                                        family: root.fontFamily
+                                        pixelSize: root.fontSize
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: sidePanel.thermostatState.temperature !== undefined
+
+                                    onClicked: {
+                                        const cur = sidePanel.thermostatState.temperature
+                                        const next = Math.max(45, Math.min(95, Math.round(cur) + 1))
+                                        if (next !== cur) sidePanel.setThermostatTemp(next)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: sidePanel.thermostatError.length > 0
+                            text: sidePanel.thermostatError
+                            color: root.colRed
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize - 2
+                            }
+                        }
                     }
                 }
             }
@@ -2912,7 +3174,7 @@ property string fontFamily: "JetBrainsMono Nerd Font"
     }
 
     // ─────────────────────────────────────────────
-    // Todoist Panel (today + overdue tasks)
+    // Todoist Panel (today + overdue + undated tasks)
     // ─────────────────────────────────────────────
 
     PanelWindow {
@@ -2921,6 +3183,31 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         property var tasksList: []
         property bool tasksLoading: true
         property string tasksError: ""
+
+        // Client-side filter for the task list. "all" shows everything;
+        // the other values narrow the rows without changing the fetch.
+        property string tasksFilter: "all"
+
+        property var taskFilters: [
+            { label: "All", value: "all" },
+            { label: "Overdue", value: "overdue" },
+            { label: "Today", value: "today" },
+            { label: "No due date", value: "nodue" }
+        ]
+
+        property var filteredTasks: {
+            if (tasksFilter === "overdue") return tasksList.filter(function (t) { return t.overdue })
+            if (tasksFilter === "today") return tasksList.filter(function (t) { return !t.overdue && !t.no_due })
+            if (tasksFilter === "nodue") return tasksList.filter(function (t) { return t.no_due })
+            return tasksList
+        }
+
+        function filterEmptyText() {
+            if (tasksFilter === "overdue") return "Nothing overdue."
+            if (tasksFilter === "today") return "Nothing due today."
+            if (tasksFilter === "nodue") return "No tasks without a due date."
+            return "Nothing due today or overdue."
+        }
 
         // Fullscreen mode (task fullscreen key via IPC): sized like the
         // pypr scratchpads (92% of the screen, 4% left/right margins, 40px
@@ -2950,6 +3237,9 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         // has_time tasks carry a full ISO datetime; date-only tasks are
         // just "Today" / "Overdue" since there's no time to show.
         function formatDue(task) {
+            if (task.no_due) {
+                return "No due date"
+            }
             if (task.has_time) {
                 const d = new Date(task.due)
                 const label = isNaN(d.getTime()) ? task.due : Qt.formatDateTime(d, "h:mm AP")
@@ -3048,6 +3338,52 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     todoistPanel.fetchTasks()
                 } else {
                     todoistPanel.tasksError = todoistAddStderr.text.trim() || "Failed to add task"
+                }
+            }
+        }
+
+        Component {
+            id: todoistFilterChipComponent
+
+            Rectangle {
+                id: filterChip
+
+                required property var modelData
+
+                readonly property bool isActive: todoistPanel.tasksFilter === filterChip.modelData.value
+
+                implicitWidth: filterChipText.implicitWidth + 20
+                implicitHeight: 24
+
+                radius: 12
+                color: filterChip.isActive
+                    ? root.colAccent
+                    : (filterChipArea.containsMouse ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.15) : "transparent")
+                border.color: filterChip.isActive ? root.colAccent : root.colMuted
+                border.width: 1
+
+                Text {
+                    id: filterChipText
+
+                    anchors.centerIn: parent
+
+                    text: filterChip.modelData.label
+                    color: filterChip.isActive ? root.colBg : root.colFg
+
+                    font {
+                        family: root.fontFamily
+                        pixelSize: root.fontSize - 2
+                        bold: filterChip.isActive
+                    }
+                }
+
+                MouseArea {
+                    id: filterChipArea
+
+                    anchors.fill: parent
+                    hoverEnabled: true
+
+                    onClicked: todoistPanel.tasksFilter = filterChip.modelData.value
                 }
             }
         }
@@ -3244,43 +3580,8 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                         }
                     }
 
-                    Text {
-                        visible: todoistPanel.tasksLoading
-                        text: "Loading…"
-                        color: root.colMuted
-
-                        font {
-                            family: root.fontFamily
-                            pixelSize: root.fontSize
-                        }
-                    }
-
-                    Text {
-                        visible: !todoistPanel.tasksLoading
-                            && todoistPanel.tasksList.length === 0
-                            && todoistPanel.tasksError.length === 0
-
-                        text: "Nothing due today or overdue."
-                        color: root.colMuted
-
-                        font {
-                            family: root.fontFamily
-                            pixelSize: root.fontSize
-                        }
-                    }
-
-                    Column {
-                        visible: !todoistPanel.tasksLoading
-
-                        width: tasksContent.width
-                        spacing: 4
-
-                        Repeater {
-                            model: todoistPanel.tasksList
-                            delegate: todoistTaskRowComponent
-                        }
-                    }
-
+                    // Add-task form: first thing at the top, above the
+                    // filter chips and the task list.
                     Column {
                         width: tasksContent.width
                         spacing: 6
@@ -3371,6 +3672,54 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Filter chips: narrow the rows client-side.
+                    RowLayout {
+                        width: tasksContent.width
+                        spacing: 6
+
+                        Repeater {
+                            model: todoistPanel.taskFilters
+                            delegate: todoistFilterChipComponent
+                        }
+                    }
+
+                    Text {
+                        visible: todoistPanel.tasksLoading
+                        text: "Loading…"
+                        color: root.colMuted
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                        }
+                    }
+
+                    Text {
+                        visible: !todoistPanel.tasksLoading
+                            && todoistPanel.filteredTasks.length === 0
+                            && todoistPanel.tasksError.length === 0
+
+                        text: todoistPanel.filterEmptyText()
+                        color: root.colMuted
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                        }
+                    }
+
+                    Column {
+                        visible: !todoistPanel.tasksLoading
+
+                        width: tasksContent.width
+                        spacing: 4
+
+                        Repeater {
+                            model: todoistPanel.filteredTasks
+                            delegate: todoistTaskRowComponent
                         }
                     }
                 }
@@ -5610,6 +5959,8 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         property string currentTheme: ""
         property int cornersRounding: 10
         property bool animationsEnabled: true
+        property int borderSize: 2
+        property bool borderAnimationEnabled: true
         property string settingsError: ""
 
         function refreshThemes() {
@@ -5623,6 +5974,22 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         }
         function refreshAnimationsState() {
             settingsAnimationsStateProcess.running = true
+        }
+        function refreshBorderSizeState() {
+            settingsBorderSizeStateProcess.running = true
+        }
+        function refreshBorderAnimationState() {
+            settingsBorderAnimationStateProcess.running = true
+        }
+        function setBorderSize(v) {
+            settingsBorderSizeSetProcess.command = [
+                Quickshell.env("HOME") + "/.platform/dotfiles/scripts/border-size",
+                String(v)
+            ]
+            settingsBorderSizeSetProcess.running = true
+        }
+        function toggleBorderAnimation() {
+            settingsBorderAnimationToggleProcess.running = true
         }
         function applyTheme(name) {
             // Theme rows toggle: clicking a preset applies it, clicking
@@ -5663,6 +6030,8 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                 settingsPanel.refreshThemeState()
                 settingsPanel.refreshCornersState()
                 settingsPanel.refreshAnimationsState()
+                settingsPanel.refreshBorderSizeState()
+                settingsPanel.refreshBorderAnimationState()
             }
         }
 
@@ -5775,6 +6144,68 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     if (!isNaN(v)) settingsPanel.animationsEnabled = v !== 0
                 } else {
                     settingsPanel.settingsError = "animations toggle failed"
+                }
+            }
+        }
+
+        Process {
+            id: settingsBorderSizeStateProcess
+
+            command: ["sh", "-c", "cat \"$HOME/.cache/hyprland/border-size\" 2>/dev/null || echo 2"]
+
+            stdout: StdioCollector {
+                onStreamFinished: {
+                    const v = parseInt(text.trim(), 10)
+                    settingsPanel.borderSize = isNaN(v) ? 2 : Math.max(0, Math.min(5, v))
+                }
+            }
+        }
+
+        Process {
+            id: settingsBorderSizeSetProcess
+
+            stdout: StdioCollector {
+                id: settingsBorderSizeSetStdout
+            }
+
+            onExited: (exitCode) => {
+                if (exitCode === 0) {
+                    const v = parseInt(settingsBorderSizeSetStdout.text.trim(), 10)
+                    if (!isNaN(v)) settingsPanel.borderSize = Math.max(0, Math.min(5, v))
+                } else {
+                    settingsPanel.settingsError = "border size failed"
+                }
+            }
+        }
+
+        Process {
+            id: settingsBorderAnimationStateProcess
+
+            command: ["sh", "-c", "cat \"$HOME/.cache/hyprland/border-animation\" 2>/dev/null || echo 1"]
+
+            stdout: StdioCollector {
+                onStreamFinished: {
+                    const v = parseInt(text.trim(), 10)
+                    settingsPanel.borderAnimationEnabled = isNaN(v) ? true : v !== 0
+                }
+            }
+        }
+
+        Process {
+            id: settingsBorderAnimationToggleProcess
+
+            command: [Quickshell.env("HOME") + "/.platform/dotfiles/scripts/border-animation-toggle"]
+
+            stdout: StdioCollector {
+                id: settingsBorderAnimationToggleStdout
+            }
+
+            onExited: (exitCode) => {
+                if (exitCode === 0) {
+                    const v = parseInt(settingsBorderAnimationToggleStdout.text.trim(), 10)
+                    if (!isNaN(v)) settingsPanel.borderAnimationEnabled = v !== 0
+                } else {
+                    settingsPanel.settingsError = "border animation toggle failed"
                 }
             }
         }
@@ -6039,6 +6470,179 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     }
 
                     Text {
+                        text: "Border size"
+                        topPadding: 6
+                        color: root.colAccent
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                            bold: true
+                        }
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 92
+                            text: "Width"
+                            elide: Text.ElideRight
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize - 1
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            radius: 6
+                            color: "transparent"
+                            border.color: root.colAccent
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "-"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: settingsPanel.borderSize > 0
+
+                                onClicked: settingsPanel.setBorderSize(settingsPanel.borderSize - 1)
+                            }
+                        }
+
+                        Text {
+                            Layout.preferredWidth: 44
+                            horizontalAlignment: Text.AlignHCenter
+                            text: settingsPanel.borderSize + "px"
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize
+                                bold: true
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            radius: 6
+                            color: "transparent"
+                            border.color: root.colAccent
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: settingsPanel.borderSize < 5
+
+                                onClicked: settingsPanel.setBorderSize(settingsPanel.borderSize + 1)
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: root.colMuted
+                        opacity: 0.4
+                    }
+
+                    Text {
+                        text: "Animated borders"
+                        topPadding: 6
+                        color: root.colAccent
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                            bold: true
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 34
+                        color: "transparent"
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            text: settingsPanel.borderAnimationEnabled ? "On" : "Off"
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            width: 38
+                            height: 20
+                            radius: 10
+
+                            color: settingsPanel.borderAnimationEnabled ? root.colAccent : "transparent"
+                            border.color: settingsPanel.borderAnimationEnabled ? root.colAccent : root.colMuted
+                            border.width: 1
+
+                            Rectangle {
+                                width: 14
+                                height: 14
+                                radius: 7
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: settingsPanel.borderAnimationEnabled ? parent.width - width - 3 : 3
+
+                                color: settingsPanel.borderAnimationEnabled ? root.colBg : root.colMuted
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: settingsPanel.toggleBorderAnimation()
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: root.colMuted
+                        opacity: 0.4
+                    }
+
+                    Text {
                         text: "Wallpaper"
                         topPadding: 6
                         color: root.colAccent
@@ -6196,6 +6800,73 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         }
 
         // Push right side to the right
+        Item {
+            Layout.fillWidth: true
+        }
+
+        // ─────────────────────────────────────────
+        // Weave now playing
+        // ─────────────────────────────────────────
+
+        RowLayout {
+            visible: root.nowPlayingActive
+            spacing: 6
+
+            MouseArea {
+                Layout.preferredWidth: nowPlayingPrevText.implicitWidth
+                Layout.preferredHeight: nowPlayingPrevText.implicitHeight
+                onClicked: nowPlayingPrevProcess.running = true
+                Text {
+                    id: nowPlayingPrevText
+                    text: "󰒮"
+                    color: root.colMuted
+                    font { family: root.fontFamily; pixelSize: root.fontSize }
+                }
+            }
+
+            MouseArea {
+                Layout.preferredWidth: nowPlayingToggleText.implicitWidth
+                Layout.preferredHeight: nowPlayingToggleText.implicitHeight
+                onClicked: nowPlayingToggleProcess.running = true
+                Text {
+                    id: nowPlayingToggleText
+                    text: root.nowPlayingIsPlaying ? "󰏤" : "󰐊"
+                    color: root.colFg
+                    font { family: root.fontFamily; pixelSize: root.fontSize }
+                }
+            }
+
+            MouseArea {
+                Layout.preferredWidth: nowPlayingNextText.implicitWidth
+                Layout.preferredHeight: nowPlayingNextText.implicitHeight
+                onClicked: nowPlayingNextProcess.running = true
+                Text {
+                    id: nowPlayingNextText
+                    text: "󰒭"
+                    color: root.colMuted
+                    font { family: root.fontFamily; pixelSize: root.fontSize }
+                }
+            }
+
+            MouseArea {
+                Layout.preferredWidth: Math.min(nowPlayingTitleText.implicitWidth, 280)
+                Layout.preferredHeight: nowPlayingTitleText.implicitHeight
+                clip: true
+                onClicked: nowPlayingOpenProcess.running = true
+                Text {
+                    id: nowPlayingTitleText
+                    text: root.nowPlayingArtist !== "" ? root.nowPlayingTitle + " \u2014 " + root.nowPlayingArtist : root.nowPlayingTitle
+                    color: root.colAccent
+                    elide: Text.ElideRight
+                    clip: true
+                    width: Math.min(implicitWidth, 280)
+                    font { family: root.fontFamily; pixelSize: root.fontSize; bold: true }
+                }
+            }
+        }
+
+        // Second spacer: with one on each side the now-playing widget
+        // sits centered between the left and right groups.
         Item {
             Layout.fillWidth: true
         }

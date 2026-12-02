@@ -64,6 +64,7 @@
         ./modules/secrets.nix
         ./modules/theme-sync-watch.nix
         ./modules/calendar-cache-refresh.nix
+        ./modules/weave-notify.nix
       ];
     };
 
@@ -83,6 +84,7 @@
         ./modules/wireless-networking.nix
         ./modules/theme-sync-watch.nix
         ./modules/calendar-cache-refresh.nix
+        ./modules/weave-notify.nix
       ];
     };
 
