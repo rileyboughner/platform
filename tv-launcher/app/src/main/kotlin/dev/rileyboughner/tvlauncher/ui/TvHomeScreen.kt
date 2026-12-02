@@ -81,13 +81,14 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private const val WEAVE_URL = "https://weave.rileyboughner.dev"
+private const val MOVIE_WHEEL_URL = "https://wheel.rileyboughner.dev"
 private const val SCENE_FEEDBACK_MS = 1500L
 private const val BRIGHTNESS_STEP_PERCENT = 10
 
 /**
  * The TV launcher's only screen — a single page, top to bottom: a large
- * clock + date, one row of four poster apps (Jellyfin, YouTube, Weave
- * Music, Moonlight), then the living-room Home Assistant lights and scenes rows.
+ * clock + date, one row of five poster apps (Jellyfin, YouTube, Weave
+ * Music, Movie Wheel, Moonlight), then the living-room Home Assistant lights and scenes rows.
  *
  * Apple TV-like: full-bleed synced wallpaper under a dark gradient scrim,
  * large rounded poster tiles, focused tile scales up with a bright ring
@@ -226,6 +227,19 @@ fun TvHomeScreen(
                     TileVectorArtwork(
                         painterResource(R.drawable.tile_weave),
                         contentDescription = "Weave Music",
+                    )
+                }
+                AppTile(
+                    label = "Movie Wheel",
+                    enabled = true,
+                    onClick = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MOVIE_WHEEL_URL)))
+                    },
+                    onFocus = scrollToTop,
+                ) {
+                    TileVectorArtwork(
+                        painterResource(R.drawable.tile_movie_wheel),
+                        contentDescription = "Movie Wheel",
                     )
                 }
                 AppTile(

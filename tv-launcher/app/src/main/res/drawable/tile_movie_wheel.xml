@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Movie Wheel tile artwork. Movie Wheel is a web app (wheel.rileyboughner.dev)
+  with no installed Android app / Leanback banner to load from PackageManager,
+  so the tile draws its own mark: a six-segment prize wheel with a hub and
+  pointer on a dark rounded tile, matching the Weave tile's style.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#141414" android:pathData="M0,38 A38,38 0 0 1 38,0 H154 A38,38 0 0 1 192,38 V154 A38,38 0 0 1 154,192 H38 A38,38 0 0 1 0,154 Z" />
+    <path android:fillColor="#22C55E" android:pathData="M96,96 L96,36 A60,60 0 0 1 148,66 Z" />
+    <path android:fillColor="#F59E0B" android:pathData="M96,96 L148,66 A60,60 0 0 1 148,126 Z" />
+    <path android:fillColor="#3B82F6" android:pathData="M96,96 L148,126 A60,60 0 0 1 96,156 Z" />
+    <path android:fillColor="#EF4444" android:pathData="M96,96 L96,156 A60,60 0 0 1 44,126 Z" />
+    <path android:fillColor="#A855F7" android:pathData="M96,96 L44,126 A60,60 0 0 1 44,66 Z" />
+    <path android:fillColor="#14B8A6" android:pathData="M96,96 L44,66 A60,60 0 0 1 96,36 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M84,96 A12,12 0 1 0 108,96 A12,12 0 1 0 84,96 Z" />
+    <path android:fillColor="#141414" android:pathData="M91,96 A5,5 0 1 0 101,96 A5,5 0 1 0 91,96 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M87,18 L105,18 L96,34 Z" />
+</vector>

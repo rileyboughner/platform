@@ -12,8 +12,8 @@ android {
         applicationId = "dev.rileyboughner.tvlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
         // No BuildConfig token fields here, ever: this app is a separate
         // public release and must never bake in a credential. The Home
         // Assistant token is fetched from the launcher token server on
