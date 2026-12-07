@@ -6,7 +6,20 @@ in
   hardware.bluetooth.enable = true;
   hardware.bluetooth.powerOnBoot = true;
   networking.networkmanager.enable = true;
-  systemd.services.NetworkManager-wait-online.enable = false;
+  # network-online.target must mean wifi is actually connected: the NFS
+  # automounts and Home Manager activation (which stats ~/Classes on the
+  # NFS vault) depend on it. Without wait-online, a switch that restarts
+  # NetworkManager deadlocks: NM is stopped, HM activation hangs stat-ing
+  # NFS paths, and the switch never reaches NM restart (2026-12-07).
+  systemd.services.NetworkManager-wait-online.enable = true;
+
+  # Order Home Manager activation after real connectivity (NM + tailscale,
+  # since the NFS server is reached over the tailnet) so its link checks
+  # never run against a dead network during a switch.
+  systemd.services."home-manager-${standardUser}" = {
+    after = [ "NetworkManager.service" "tailscaled.service" "network-online.target" ];
+    wants = [ "NetworkManager.service" "network-online.target" ];
+  };
 
   environment.systemPackages = with pkgs; [
     wireguard-tools
