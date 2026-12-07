@@ -3208,11 +3208,18 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             { label: "No due date", value: "nodue" }
         ]
 
+        // Main list: overdue + due today + undated. Upcoming tasks
+        // (due in the next 7 days) render in their own section below
+        // and are never part of the filtered main list.
+        property var mainTasks: tasksList.filter(function (t) { return !t.upcoming })
+
+        property var upcomingTasks: tasksList.filter(function (t) { return t.upcoming })
+
         property var filteredTasks: {
-            if (tasksFilter === "overdue") return tasksList.filter(function (t) { return t.overdue })
-            if (tasksFilter === "today") return tasksList.filter(function (t) { return !t.overdue && !t.no_due })
-            if (tasksFilter === "nodue") return tasksList.filter(function (t) { return t.no_due })
-            return tasksList
+            if (tasksFilter === "overdue") return mainTasks.filter(function (t) { return t.overdue })
+            if (tasksFilter === "today") return mainTasks.filter(function (t) { return !t.overdue && !t.no_due })
+            if (tasksFilter === "nodue") return mainTasks.filter(function (t) { return t.no_due })
+            return mainTasks
         }
 
         function filterEmptyText() {
@@ -3279,11 +3286,36 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             return Qt.formatDate(d, "yyyy-MM-dd")
         }
 
+        // Parse a task's due value into a local Date. Date-only values
+        // ("YYYY-MM-DD") are built from parts so the day never shifts
+        // with the timezone; timed values are local ISO datetimes.
+        function parseDueDate(task) {
+            if (task.has_time) {
+                return new Date(task.due)
+            }
+            const parts = task.due.split("-")
+            if (parts.length !== 3) return new Date(task.due)
+            return new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]))
+        }
+
         // has_time tasks carry a full ISO datetime; date-only tasks are
         // just "Today" / "Overdue" since there's no time to show.
+        // Upcoming tasks show their date ("Tomorrow" / "Tue Dec 9"),
+        // plus the time when they have one.
         function formatDue(task) {
             if (task.no_due) {
                 return "No due date"
+            }
+            if (task.upcoming) {
+                const d = parseDueDate(task)
+                if (isNaN(d.getTime())) return task.due
+                const today = new Date()
+                today.setHours(0, 0, 0, 0)
+                const day = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+                const diffDays = Math.round((day - today) / 86400000)
+                let label = diffDays === 1 ? "Tomorrow" : Qt.formatDate(d, "ddd MMM d")
+                if (task.has_time) label += " " + Qt.formatDateTime(d, "h:mm AP")
+                return label
             }
             if (task.has_time) {
                 const d = new Date(task.due)
@@ -3317,6 +3349,10 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             if (visible) {
                 todoistPanel.tasksError = ""
                 todoistPanel.tasksLoading = true
+                // New tasks default to due today; prefill on every
+                // open so the date is never stale. Riley can still
+                // edit or clear the field before adding.
+                todoistAddDueField.text = todoistPanel.datePlus(0)
                 todoistPanel.fetchTasks()
             } else {
                 todoistPanel.closeTaskMenu()
@@ -3380,7 +3416,8 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             onExited: (exitCode) => {
                 if (exitCode === 0) {
                     todoistAddContentField.text = ""
-                    todoistAddDueField.text = ""
+                    // Back to the today default for the next add.
+                    todoistAddDueField.text = todoistPanel.datePlus(0)
                     todoistPanel.tasksError = ""
                     todoistPanel.fetchTasks()
                 } else {
@@ -3806,6 +3843,60 @@ property string fontFamily: "JetBrainsMono Nerd Font"
 
                         Repeater {
                             model: todoistPanel.filteredTasks
+                            delegate: todoistTaskRowComponent
+                        }
+                    }
+
+                    // Upcoming: tasks due in the next 7 days, below
+                    // the main list in the default (All) view. Same
+                    // rows, so left-click complete and the right-click
+                    // menu work here too.
+                    Column {
+                        visible: !todoistPanel.tasksLoading
+                            && todoistPanel.tasksFilter === "all"
+                            && todoistPanel.upcomingTasks.length > 0
+                            && todoistPanel.tasksError.length === 0
+
+                        width: tasksContent.width
+                        spacing: 4
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: root.colMuted
+                            opacity: 0.4
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: 6
+
+                            Text {
+                                text: "Upcoming"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                    bold: true
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+
+                                text: "next 7 days · " + todoistPanel.upcomingTasks.length
+                                color: root.colMuted
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 2
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            model: todoistPanel.upcomingTasks
                             delegate: todoistTaskRowComponent
                         }
                     }

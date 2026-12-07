@@ -5,11 +5,14 @@ Reads Nextcloud credentials from /run/agenix/nextcloud-caldav
 (line 1 = username, line 2 = app password).
 
 Commands:
-  list                 Print JSON array of incomplete tasks that are
-                       overdue, due today, or undated (panel semantics,
-                       same as the old todoist-tasks). Each item:
+  list                 Print JSON array of incomplete tasks: the main
+                       panel list (overdue, due today, or undated)
+                       followed by upcoming tasks due in the next 7
+                       days. Each item:
                        {id, content, project, due, has_time, no_due,
-                        overdue, recurring, priority, status}
+                        overdue, upcoming, recurring, priority, status}
+                       "upcoming" is true only for the next-7-days
+                       section; main-list items carry upcoming=false.
   refresh              Fetch live from Nextcloud and update the cache
   add "Title" [date] [time]
                        Create a task (date YYYY-MM-DD, time HH:MM)
@@ -391,10 +394,15 @@ def put_task(user, password, obj_href, etag, ics_text):
 
 # ---------- cache ----------
 
+CACHE_VERSION = 2  # bump when the cached task shape changes
+
+
 def load_cache():
     try:
         with open(CACHE_FILE) as f:
             data = json.load(f)
+        if data.get("version") != CACHE_VERSION:
+            return None
         if time.time() - data.get("fetched_at", 0) > CACHE_TTL:
             return None
         tasks = data.get("tasks")
@@ -408,7 +416,7 @@ def save_cache(tasks):
         os.makedirs(CACHE_DIR, exist_ok=True)
         tmp = CACHE_FILE + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"fetched_at": time.time(), "tasks": tasks}, f)
+            json.dump({"version": CACHE_VERSION, "fetched_at": time.time(), "tasks": tasks}, f)
         os.replace(tmp, CACHE_FILE)
     except OSError:
         pass
@@ -423,9 +431,13 @@ def invalidate_cache():
 
 # ---------- list ----------
 
+UPCOMING_DAYS = 7
+
+
 def fetch_tasks():
     user, password = load_credentials()
     today = datetime.now(LOCAL_TZ).date()
+    horizon = today + timedelta(days=UPCOMING_DAYS)
     tasks = []
     for cal_href, cal_name in vtodo_calendars(user, password):
         for _obj_href, _etag, ics in query_vtodos(user, password, cal_href):
@@ -454,6 +466,7 @@ def fetch_tasks():
                 due_str = ""
                 has_time = False
                 overdue = False
+                upcoming = False
                 sort_key = ""
                 if not no_due:
                     parsed, has_time = parse_dt(due_val, due_params or {})
@@ -467,8 +480,9 @@ def fetch_tasks():
                         due_str = due_date.isoformat()
                         sort_key = due_str
                     overdue = due_date < today
-                    if due_date > today:
-                        continue  # panel shows overdue + today + undated
+                    if due_date > horizon:
+                        continue  # beyond the Upcoming window
+                    upcoming = due_date > today
                 _p, priority = get_prop(todo, "PRIORITY")
                 try:
                     priority = int(priority) if priority is not None else None
@@ -482,10 +496,14 @@ def fetch_tasks():
                     "has_time": has_time,
                     "no_due": no_due,
                     "overdue": overdue,
+                    "upcoming": upcoming,
                     "recurring": "RRULE" in todo,
                     "priority": priority,
                     "status": status,
-                    "_sort": (1 if no_due else 0, sort_key, unescape(summary).lower()),
+                    # Main list first (dated before undated, by due
+                    # date), then Upcoming by due date.
+                    "_sort": (1 if upcoming else 0, 1 if no_due else 0,
+                              sort_key, unescape(summary).lower()),
                 })
     tasks.sort(key=lambda t: t["_sort"])
     for t in tasks:
@@ -513,8 +531,10 @@ def cmd_count():
     if tasks is None:
         tasks = fetch_tasks()
         save_cache(tasks)
+    # Bar count covers the main list only; Upcoming tasks never count.
     overdue = sum(1 for t in tasks if t["overdue"])
-    today = sum(1 for t in tasks if not t["overdue"] and not t["no_due"])
+    today = sum(1 for t in tasks
+                if not t["overdue"] and not t["no_due"] and not t.get("upcoming"))
     print(f"{overdue}\t{today}")
 
 
