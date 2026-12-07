@@ -8,18 +8,20 @@
   # --delete: a mistaken deletion on tank should not also vanish from the
   # backup copy, so the destination only ever grows.
   systemd.services.tank-backup = {
-    description = "Backup pictures and files from /mnt/tank to /mnt/backup";
+    description = "Backup pictures, files and Gitea from /mnt/tank to /mnt/backup";
     serviceConfig = {
       Type = "oneshot";
       Nice = 19;
       IOSchedulingClass = "idle";
       ExecStart = pkgs.writeShellScript "tank-backup" ''
         set -euo pipefail
-        mkdir -p /mnt/backup/pictures /mnt/backup/files
+        mkdir -p /mnt/backup/pictures /mnt/backup/files /mnt/backup/gitea
         ${pkgs.rsync}/bin/rsync -a --human-readable --stats \
           /mnt/tank/services/immich/library/ /mnt/backup/pictures/
         ${pkgs.rsync}/bin/rsync -a --human-readable --stats \
           /mnt/tank/files/ /mnt/backup/files/
+        ${pkgs.rsync}/bin/rsync -a --human-readable --stats \
+          /mnt/tank/services/gitea/ /mnt/backup/gitea/
       '';
     };
   };
