@@ -112,7 +112,7 @@
     quickshell
     qt6Packages.qt6ct
     kdePackages.qt5compat
-    libsForQt5.qt5.qtgraphicaleffects
+    qt5.qtgraphicaleffects
 
     libnotify
     mako
