@@ -471,12 +471,6 @@ hl.bind(mainMod .. " + U", hl.dsp.exec_cmd("pypr toggle weave"))
 hl.bind(mainMod .. " + H", hl.dsp.exec_cmd("quickshell ipc call sidepanel toggle"))
 hl.bind(mainMod .. " + ALT + S", hl.dsp.exec_cmd("quickshell ipc call settingspanel toggle"))
 
--- Autoclicker (ydotool): press toggles in toggle mode and starts in
--- hold mode; release stops in hold mode. CPS/button/mode live in the
--- settings panel (SUPER+ALT+S) and ~/.cache/autoclicker/settings.
-hl.bind(mainMod .. " + ALT + A", hl.dsp.exec_cmd("autoclick press"))
-hl.bind(mainMod .. " + ALT + A", hl.dsp.exec_cmd("autoclick release"), { release = true })
-
 hl.bind(mainMod .. " + B", hl.dsp.exec_cmd("quickshell ipc call bar toggle"))
 
 -- Example binds, see https://wiki.hypr.land/Configuring/Basics/Binds/ for more

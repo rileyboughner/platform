@@ -7,12 +7,6 @@
 
   programs.hyprland.enable = true;
 
-  # ydotool: uinput-based synthetic input for the autoclicker
-  # (scripts/autoclick). Runs ydotoold as a system service with its
-  # socket group-owned by "ydotool"; the user must be in that group.
-  programs.ydotool.enable = true;
-  users.users.${username}.extraGroups = [ "ydotool" ];
-
   services.greetd = {
     enable = true;
     settings.default_session = {
@@ -96,10 +90,6 @@
 
     (pkgs.runCommand "kdeconnect-sms-dbus" { } ''
       install -Dm755 ${../../scripts/kdeconnect-sms-dbus} $out/bin/kdeconnect-sms-dbus
-    '')
-
-    (pkgs.runCommand "autoclick" { } ''
-      install -Dm755 ${../../scripts/autoclick} $out/bin/autoclick
     '')
 
     (pkgs.makeDesktopItem {
