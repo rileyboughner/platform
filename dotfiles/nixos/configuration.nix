@@ -11,7 +11,6 @@
 
 	  # Boot
 	  boot.loader.systemd-boot.enable = true;
-	  boot.initrd.systemd.enable = true;
 	  boot.loader.efi.canTouchEfiVariables = true;
 	  # Nothing picks a different boot entry each boot - cut the menu wait
 	  # down from the default 5s. Hold a key during POST to still get the
