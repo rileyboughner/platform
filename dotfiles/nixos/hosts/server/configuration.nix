@@ -29,6 +29,14 @@
     options = [ "nofail" "x-systemd.mount-timeout=5min" ];
   };
 
+  # Docker/k3s must not restore containers before /mnt/tank is mounted:
+  # bind mounts capture the underlying (empty) directory on the root fs
+  # otherwise. 2026-12-07: tank mounted 18:21:00, Docker restored
+  # containers from 18:20:57 - Nextcloud DB initialized a fresh cluster
+  # and Reel saw an empty library until restarted.
+  systemd.services.docker.unitConfig.RequiresMountsFor = [ "/mnt/tank" ];
+  systemd.services.k3s.unitConfig.RequiresMountsFor = [ "/mnt/tank" ];
+
   fileSystems."/mnt/backup" = {
     device = "/dev/disk/by-label/backup";
     fsType = "btrfs";
