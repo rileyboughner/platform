@@ -652,13 +652,17 @@ property string fontFamily: "JetBrainsMono Nerd Font"
     }
 
     // ─────────────────────────────────────────────
-    // Todoist (overdue + due today)
+    // Tasks (Nextcloud; overdue + due today)
     // ─────────────────────────────────────────────
+
+    // Repo path (not PATH name) so the panel works right after
+    // `boner pull`, before the next rebuild installs the binary.
+    property string nextcloudTasksScript: Quickshell.env("HOME") + "/.platform/dotfiles/scripts/nextcloud-tasks"
 
     Process {
         id: tasksProcess
 
-        command: [Quickshell.env("HOME") + "/.platform/dotfiles/scripts/todo", "task", "count"]
+        command: [root.nextcloudTasksScript, "count"]
 
         stdout: StdioCollector {
             onStreamFinished: {
@@ -3174,7 +3178,8 @@ property string fontFamily: "JetBrainsMono Nerd Font"
     }
 
     // ─────────────────────────────────────────────
-    // Todoist Panel (today + overdue + undated tasks)
+    // Tasks Panel (Nextcloud Tasks; today + overdue + undated tasks)
+    // Left-click a task to complete it; right-click for Remove / Reschedule.
     // ─────────────────────────────────────────────
 
     PanelWindow {
@@ -3183,6 +3188,14 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         property var tasksList: []
         property bool tasksLoading: true
         property string tasksError: ""
+
+        // Right-click context menu state. menuTask is the task object the
+        // menu acts on (null = closed); menuLevel is "main" or
+        // "reschedule"; menuX/menuY are panel-space click coordinates.
+        property var menuTask: null
+        property string menuLevel: "main"
+        property real menuX: 0
+        property real menuY: 0
 
         // Client-side filter for the task list. "all" shows everything;
         // the other values narrow the rows without changing the fetch.
@@ -3220,7 +3233,7 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         }
 
         function completeTask(id) {
-            todoistCompleteProcess.command = ["todoist-tasks", "complete", id]
+            todoistCompleteProcess.command = [root.nextcloudTasksScript, "complete", id]
             todoistCompleteProcess.running = true
         }
 
@@ -3228,10 +3241,42 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             const content = todoistAddContentField.text.trim()
             if (!content) return
             const due = todoistAddDueField.text.trim()
-            const cmd = ["todoist-tasks", "add", content]
+            const cmd = [root.nextcloudTasksScript, "add", content]
             if (due) cmd.push(due)
             todoistAddProcess.command = cmd
             todoistAddProcess.running = true
+        }
+
+        function openTaskMenu(task, x, y) {
+            menuTask = task
+            menuLevel = "main"
+            menuX = x
+            menuY = y
+        }
+
+        function closeTaskMenu() {
+            menuTask = null
+            menuLevel = "main"
+        }
+
+        function removeTask(id) {
+            closeTaskMenu()
+            taskRemoveProcess.command = [root.nextcloudTasksScript, "delete", id]
+            taskRemoveProcess.running = true
+        }
+
+        // date is "YYYY-MM-DD" or "none" (clear the due date).
+        function rescheduleTask(id, date) {
+            closeTaskMenu()
+            taskRescheduleProcess.command = [root.nextcloudTasksScript, "reschedule", id, date]
+            taskRescheduleProcess.running = true
+        }
+
+        // Local date `days` from today as YYYY-MM-DD.
+        function datePlus(days) {
+            const d = new Date()
+            d.setDate(d.getDate() + days)
+            return Qt.formatDate(d, "yyyy-MM-dd")
         }
 
         // has_time tasks carry a full ISO datetime; date-only tasks are
@@ -3273,13 +3318,15 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                 todoistPanel.tasksError = ""
                 todoistPanel.tasksLoading = true
                 todoistPanel.fetchTasks()
+            } else {
+                todoistPanel.closeTaskMenu()
             }
         }
 
         Process {
             id: todoistTasksProcess
 
-            command: ["todoist-tasks", "tasks"]
+            command: [root.nextcloudTasksScript, "list"]
 
             stdout: StdioCollector {
                 id: todoistTasksStdout
@@ -3299,7 +3346,7 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     }
                 } else {
                     const firstLine = todoistTasksStderr.text.trim().split("\n")[0]
-                    todoistPanel.tasksError = firstLine || "todoist-tasks failed"
+                    todoistPanel.tasksError = firstLine || "nextcloud-tasks failed"
                 }
             }
         }
@@ -3314,7 +3361,7 @@ property string fontFamily: "JetBrainsMono Nerd Font"
             onExited: (exitCode) => {
                 if (exitCode !== 0) {
                     const firstLine = todoistCompleteStderr.text.trim().split("\n")[0]
-                    todoistPanel.tasksError = firstLine || "todoist-tasks complete failed"
+                    todoistPanel.tasksError = firstLine || "nextcloud-tasks complete failed"
                 }
                 todoistPanel.fetchTasks()
             }
@@ -3339,6 +3386,38 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                 } else {
                     todoistPanel.tasksError = todoistAddStderr.text.trim() || "Failed to add task"
                 }
+            }
+        }
+
+        Process {
+            id: taskRemoveProcess
+
+            stderr: StdioCollector {
+                id: taskRemoveStderr
+            }
+
+            onExited: (exitCode) => {
+                if (exitCode !== 0) {
+                    const firstLine = taskRemoveStderr.text.trim().split("\n")[0]
+                    todoistPanel.tasksError = firstLine || "nextcloud-tasks delete failed"
+                }
+                todoistPanel.fetchTasks()
+            }
+        }
+
+        Process {
+            id: taskRescheduleProcess
+
+            stderr: StdioCollector {
+                id: taskRescheduleStderr
+            }
+
+            onExited: (exitCode) => {
+                if (exitCode !== 0) {
+                    const firstLine = taskRescheduleStderr.text.trim().split("\n")[0]
+                    todoistPanel.tasksError = firstLine || "nextcloud-tasks reschedule failed"
+                }
+                todoistPanel.fetchTasks()
             }
         }
 
@@ -3409,8 +3488,16 @@ property string fontFamily: "JetBrainsMono Nerd Font"
 
                     anchors.fill: parent
                     hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
 
-                    onClicked: todoistPanel.completeTask(taskRow.modelData.id)
+                    onClicked: (mouse) => {
+                        if (mouse.button === Qt.RightButton) {
+                            const p = taskRow.mapToItem(taskMenuOverlay, mouse.x, mouse.y)
+                            todoistPanel.openTaskMenu(taskRow.modelData, p.x, p.y)
+                        } else {
+                            todoistPanel.completeTask(taskRow.modelData.id)
+                        }
+                    }
 
                     ColumnLayout {
                         id: taskRowLayout
@@ -3720,6 +3807,272 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                         Repeater {
                             model: todoistPanel.filteredTasks
                             delegate: todoistTaskRowComponent
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- Right-click task menu (Remove / Reschedule) ----
+        // Overlay in panel space, styled like the bar popups. Clicking
+        // anywhere outside the menu closes it; Escape does too.
+        Item {
+            id: taskMenuOverlay
+
+            anchors.fill: parent
+            visible: todoistPanel.menuTask !== null
+            focus: visible
+
+            Keys.onEscapePressed: todoistPanel.closeTaskMenu()
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+
+                onClicked: todoistPanel.closeTaskMenu()
+            }
+
+            Rectangle {
+                id: taskMenu
+
+                width: 190
+                height: taskMenuColumn.implicitHeight + 12
+
+                x: Math.max(4, Math.min(todoistPanel.menuX, parent.width - width - 4))
+                y: Math.max(4, Math.min(todoistPanel.menuY, parent.height - height - 4))
+
+                radius: 10
+                color: root.colBg
+                border.color: root.colMuted
+                border.width: 1
+
+                // Swallow clicks on the menu itself so they don't fall
+                // through to the click-away layer below.
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                }
+
+                Column {
+                    id: taskMenuColumn
+
+                    anchors.fill: parent
+                    anchors.margins: 6
+
+                    spacing: 2
+
+                    Text {
+                        width: parent.width
+
+                        text: todoistPanel.menuTask ? todoistPanel.menuTask.content : ""
+                        elide: Text.ElideRight
+                        color: root.colMuted
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize - 2
+                            bold: true
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: root.colMuted
+                        opacity: 0.4
+                    }
+
+                    // Main level: Reschedule (hidden for recurring
+                    // tasks) and Remove.
+                    Rectangle {
+                        visible: todoistPanel.menuLevel === "main"
+                            && todoistPanel.menuTask !== null
+                            && !todoistPanel.menuTask.recurring
+
+                        width: parent.width
+                        height: 28
+
+                        radius: 6
+                        color: rescheduleItemArea.containsMouse
+                            ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.2)
+                            : "transparent"
+
+                        MouseArea {
+                            id: rescheduleItemArea
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+
+                            onClicked: todoistPanel.menuLevel = "reschedule"
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: 8
+
+                                text: "Reschedule ›"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 1
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: todoistPanel.menuLevel === "main"
+
+                        width: parent.width
+                        height: 28
+
+                        radius: 6
+                        color: removeItemArea.containsMouse
+                            ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.2)
+                            : "transparent"
+
+                        MouseArea {
+                            id: removeItemArea
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+
+                            onClicked: todoistPanel.removeTask(todoistPanel.menuTask.id)
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: 8
+
+                                text: "Remove"
+                                color: root.colRed
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 1
+                                }
+                            }
+                        }
+                    }
+
+                    // Reschedule level: preset offsets + clear + back.
+                    Repeater {
+                        model: [
+                            { label: "Tomorrow", days: 1 },
+                            { label: "In 3 days", days: 3 },
+                            { label: "Next week", days: 7 }
+                        ]
+
+                        delegate: Rectangle {
+                            required property var modelData
+
+                            visible: todoistPanel.menuLevel === "reschedule"
+
+                            width: taskMenuColumn.width
+                            height: 28
+
+                            radius: 6
+                            color: presetItemArea.containsMouse
+                                ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.2)
+                                : "transparent"
+
+                            MouseArea {
+                                id: presetItemArea
+
+                                anchors.fill: parent
+                                hoverEnabled: true
+
+                                onClicked: todoistPanel.rescheduleTask(
+                                    todoistPanel.menuTask.id,
+                                    todoistPanel.datePlus(modelData.days))
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 8
+
+                                    text: modelData.label
+                                    color: root.colFg
+
+                                    font {
+                                        family: root.fontFamily
+                                        pixelSize: root.fontSize - 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: todoistPanel.menuLevel === "reschedule"
+                            && todoistPanel.menuTask !== null
+                            && !todoistPanel.menuTask.no_due
+
+                        width: parent.width
+                        height: 28
+
+                        radius: 6
+                        color: clearDateItemArea.containsMouse
+                            ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.2)
+                            : "transparent"
+
+                        MouseArea {
+                            id: clearDateItemArea
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+
+                            onClicked: todoistPanel.rescheduleTask(todoistPanel.menuTask.id, "none")
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: 8
+
+                                text: "Clear date"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 1
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: todoistPanel.menuLevel === "reschedule"
+
+                        width: parent.width
+                        height: 28
+
+                        radius: 6
+                        color: backItemArea.containsMouse
+                            ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.2)
+                            : "transparent"
+
+                        MouseArea {
+                            id: backItemArea
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+
+                            onClicked: todoistPanel.menuLevel = "main"
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: 8
+
+                                text: "‹ Back"
+                                color: root.colMuted
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize - 1
+                                }
+                            }
                         }
                     }
                 }

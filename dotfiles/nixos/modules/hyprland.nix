@@ -76,6 +76,10 @@
       install -Dm755 ${../../scripts/calendar-events} $out/bin/calendar-events
     '')
 
+    (pkgs.runCommand "nextcloud-tasks" { } ''
+      install -Dm755 ${../../scripts/nextcloud-tasks} $out/bin/nextcloud-tasks
+    '')
+
     (pkgs.runCommand "corners-toggle" { } ''
       install -Dm755 ${../../scripts/corners-toggle} $out/bin/corners-toggle
     '')

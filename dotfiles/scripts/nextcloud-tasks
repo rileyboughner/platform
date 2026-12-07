@@ -1,0 +1,810 @@
+#!/usr/bin/env python3
+"""nextcloud-tasks: Nextcloud Tasks (CalDAV VTODO) backend for the Quickshell tasks panel.
+
+Reads Nextcloud credentials from /run/agenix/nextcloud-caldav
+(line 1 = username, line 2 = app password).
+
+Commands:
+  list                 Print JSON array of incomplete tasks that are
+                       overdue, due today, or undated (panel semantics,
+                       same as the old todoist-tasks). Each item:
+                       {id, content, project, due, has_time, no_due,
+                        overdue, recurring, priority, status}
+  refresh              Fetch live from Nextcloud and update the cache
+  add "Title" [date] [time]
+                       Create a task (date YYYY-MM-DD, time HH:MM)
+  complete <uid>       Complete a task. Recurring tasks advance to
+                       their next occurrence instead of completing.
+  delete <uid>         Delete a task (a recurring task's whole series)
+  reschedule <uid> <YYYY-MM-DD|none>
+                       Set or clear the due date, preserving any
+                       time-of-day. Recurring tasks are rejected.
+
+Results are cached for 10 minutes so the panel opens instantly; a stale
+cache triggers one live fetch. Mutations invalidate the cache.
+
+Env overrides (for testing): NEXTCLOUD_TASKS_SECRET_FILE,
+NEXTCLOUD_TASKS_BASE_URL.
+"""
+import base64
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+import urllib.error
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, date
+from zoneinfo import ZoneInfo
+
+SECRET_FILE = os.environ.get("NEXTCLOUD_TASKS_SECRET_FILE", "/run/agenix/nextcloud-caldav")
+BASE_URL = os.environ.get("NEXTCLOUD_TASKS_BASE_URL", "https://cloud.rileyboughner.dev").rstrip("/")
+LOCAL_TZ = ZoneInfo("America/New_York")
+UTC = ZoneInfo("UTC")
+
+CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "nextcloud-tasks")
+CACHE_FILE = os.path.join(CACHE_DIR, "tasks.json")
+CACHE_TTL = 600  # seconds (10 minutes)
+
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+
+def die(msg):
+    print(f"nextcloud-tasks: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def load_credentials():
+    try:
+        with open(SECRET_FILE) as f:
+            lines = [ln.strip() for ln in f if ln.strip()]
+    except FileNotFoundError:
+        die(f"no credentials at {SECRET_FILE} (create a Nextcloud app password and store it with `boner secrets update nextcloud-caldav`)")
+    if len(lines) < 2:
+        die(f"{SECRET_FILE} needs two lines: username, then app password")
+    return lines[0], lines[1]
+
+
+def dav_request(user, password, method, url, body=None, headers=None, ok_codes=(200, 201, 204, 207)):
+    req = urllib.request.Request(url, data=body, method=method)
+    req.add_header("User-Agent", USER_AGENT)
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    req.add_header("Authorization", f"Basic {token}")
+    if headers:
+        for k, v in headers.items():
+            req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code in ok_codes:
+            return e.code, e.read().decode("utf-8", "replace")
+        die(f"CalDAV {method} {url} failed: HTTP {e.code}")
+    except urllib.error.URLError as e:
+        die(f"CalDAV request failed (network unreachable?): {e.reason}")
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def _find_child(elem, name):
+    for child in elem:
+        if _local(child.tag) == name:
+            return child
+    return None
+
+
+def _find_all(elem, name):
+    return [c for c in elem.iter() if _local(c.tag) == name]
+
+
+def list_calendars(user, password):
+    """Return [(href, displayname, supports_vtodo)] for the user's calendars."""
+    url = f"{BASE_URL}/remote.php/dav/calendars/{user}/"
+    body = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+        "<d:prop><d:displayname/><d:resourcetype/>"
+        "<c:supported-calendar-component-set/></d:prop></d:propfind>"
+    ).encode()
+    _, resp = dav_request(user, password, "PROPFIND", url, body,
+                          {"Content-Type": "application/xml", "Depth": "1"})
+    calendars = []
+    try:
+        root = ET.fromstring(resp)
+    except ET.ParseError:
+        die("could not parse CalDAV calendar list")
+    for response in _find_all(root, "response"):
+        href_el = _find_child(response, "href")
+        if href_el is None or not href_el.text:
+            continue
+        is_calendar = any(_local(e.tag) == "calendar" for e in response.iter())
+        if not is_calendar:
+            continue
+        name_el = None
+        supports_vtodo = False
+        for e in response.iter():
+            if _local(e.tag) == "displayname":
+                name_el = e
+            if _local(e.tag) == "comp" and e.get("name") == "VTODO":
+                supports_vtodo = True
+        calendars.append((href_el.text, (name_el.text or "") if name_el is not None else "", supports_vtodo))
+    return calendars
+
+
+def vtodo_calendars(user, password):
+    return [(h, n) for h, n, v in list_calendars(user, password) if v]
+
+
+def query_vtodos(user, password, cal_href, uid=None):
+    """Return [(obj_href, etag, ics_text)] for VTODO objects in one calendar."""
+    uid_filter = ""
+    if uid:
+        uid_filter = (
+            '<c:prop-filter name="UID">'
+            f'<c:text-match collation="i;octet">{uid}</c:text-match>'
+            "</c:prop-filter>"
+        )
+    body = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+        "<d:prop><d:getetag/><c:calendar-data/></d:prop>"
+        '<c:filter><c:comp-filter name="VCALENDAR">'
+        f'<c:comp-filter name="VTODO">{uid_filter}</c:comp-filter>'
+        "</c:comp-filter></c:filter>"
+        "</c:calendar-query>"
+    ).encode()
+    _, resp = dav_request(user, password, "REPORT", f"{BASE_URL}{cal_href}", body,
+                          {"Content-Type": "application/xml", "Depth": "1"})
+    out = []
+    try:
+        root = ET.fromstring(resp)
+    except ET.ParseError:
+        die("could not parse CalDAV task query response")
+    for response in _find_all(root, "response"):
+        href_el = _find_child(response, "href")
+        if href_el is None or not href_el.text:
+            continue
+        etag = ""
+        ics = ""
+        for e in response.iter():
+            if _local(e.tag) == "getetag" and e.text:
+                etag = e.text.strip()
+            if _local(e.tag) == "calendar-data" and e.text:
+                ics = e.text
+        if ics:
+            out.append((href_el.text, etag, ics))
+    return out
+
+
+# ---------- ICS helpers ----------
+
+def unfold(ics):
+    """Unfold folded ICS lines (continuation lines start with space/tab)."""
+    out = []
+    for line in ics.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if line[:1] in (" ", "\t") and out:
+            out[-1] += line[1:]
+        else:
+            out.append(line)
+    return [ln for ln in out if ln != ""]
+
+
+def fold_lines(lines):
+    """Fold lines to <=75 octets and join with CRLF."""
+    out = []
+    for line in lines:
+        data = line.encode("utf-8")
+        if len(data) <= 75:
+            out.append(line)
+            continue
+        first = True
+        while data:
+            chunk = data[:75] if first else data[:74]
+            # Do not split a multi-byte UTF-8 sequence.
+            while chunk and (chunk[-1] & 0xC0) == 0x80:
+                chunk = chunk[:-1]
+            out.append(("" if first else " ") + chunk.decode("utf-8"))
+            data = data[len(chunk):]
+            first = False
+    return "\r\n".join(out) + "\r\n"
+
+
+def parse_prop(line):
+    keypart, _, val = line.partition(":")
+    parts = keypart.split(";")
+    name = parts[0].upper()
+    params = {}
+    for p in parts[1:]:
+        if "=" in p:
+            k, _, v = p.partition("=")
+            params[k.upper()] = v
+    return name, params, val
+
+
+def unescape(text):
+    return (text.replace("\\n", " ").replace("\\N", " ")
+            .replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\"))
+
+
+def escape(text):
+    return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def parse_todos(ics_text):
+    """Extract VTODO dicts (master + overrides) from one ICS object."""
+    todos = []
+    current = None
+    for line in unfold(ics_text):
+        if line == "BEGIN:VTODO":
+            current = {}
+            continue
+        if line == "END:VTODO":
+            if current is not None:
+                todos.append(current)
+            current = None
+            continue
+        if current is None or ":" not in line:
+            continue
+        name, params, val = parse_prop(line)
+        current.setdefault(name, []).append((params, val))
+    return todos
+
+
+def get_prop(todo, name):
+    vals = todo.get(name)
+    return vals[0] if vals else (None, None)
+
+
+def parse_dt(value, params):
+    """Return (aware datetime or date, has_time) for an ICS date/datetime value."""
+    if params.get("VALUE") == "DATE" or re.fullmatch(r"\d{8}", value):
+        return datetime.strptime(value, "%Y%m%d").date(), False
+    if value.endswith("Z"):
+        return datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC), True
+    tzid = params.get("TZID", "America/New_York")
+    try:
+        tz = ZoneInfo(tzid)
+    except Exception:
+        tz = LOCAL_TZ
+    return datetime.strptime(value, "%Y%m%dT%H%M%S").replace(tzinfo=tz), True
+
+
+def format_dt_like(value, params, new_date):
+    """Rebuild an ICS date/datetime value on new_date, preserving form + time-of-day."""
+    parsed, has_time = parse_dt(value, params)
+    if not has_time:
+        return new_date.strftime("%Y%m%d")
+    local = parsed.astimezone(LOCAL_TZ)
+    new_local = datetime(new_date.year, new_date.month, new_date.day,
+                         local.hour, local.minute, local.second, tzinfo=LOCAL_TZ)
+    if value.endswith("Z"):
+        return new_local.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+    tzid = params.get("TZID", "America/New_York")
+    try:
+        tz = ZoneInfo(tzid)
+    except Exception:
+        tz = LOCAL_TZ
+    return new_local.astimezone(tz).strftime("%Y%m%dT%H%M%S")
+
+
+def dt_line(name, value, params):
+    if params.get("VALUE") == "DATE" or re.fullmatch(r"\d{8}", value):
+        return f"{name};VALUE=DATE:{value}"
+    tzid = params.get("TZID")
+    if tzid and not value.endswith("Z"):
+        return f"{name};TZID={tzid}:{value}"
+    return f"{name}:{value}"
+
+
+def modify_todo_ics(ics_text, uid, mutate):
+    """Apply mutate(lines, start, end) to the VTODO block with uid; return new ICS text.
+
+    mutate receives the full unfolded line list plus the VTODO block's
+    [start, end) indices (BEGIN:VTODO .. END:VTODO exclusive of END) and
+    returns the replacement block lines. DTSTAMP/SEQUENCE are refreshed
+    here so callers only handle their own properties.
+    """
+    lines = unfold(ics_text)
+    start = end = None
+    block_uid = None
+    for i, line in enumerate(lines):
+        if line == "BEGIN:VTODO":
+            start = i
+            block_uid = None
+        elif line == "END:VTODO" and start is not None:
+            if block_uid == uid:
+                end = i
+                break
+            start = None
+        elif start is not None and ":" in line:
+            name, _, val = parse_prop(line)
+            if name == "UID":
+                block_uid = val
+    if start is None or end is None:
+        die(f"task {uid} not found in its calendar object")
+    block = mutate(lines[start + 1:end])
+    # Refresh DTSTAMP and SEQUENCE.
+    now_utc = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    seq = 0
+    out_block = []
+    for line in block:
+        name, _, val = parse_prop(line) if ":" in line else ("", {}, "")
+        if name == "DTSTAMP":
+            continue
+        if name == "SEQUENCE":
+            try:
+                seq = int(val)
+            except ValueError:
+                seq = 0
+            continue
+        out_block.append(line)
+    # Keep DTSTAMP/SEQUENCE near the top, right after UID when present.
+    insert_at = 0
+    for i, line in enumerate(out_block):
+        if ":" in line and parse_prop(line)[0] == "UID":
+            insert_at = i + 1
+            break
+    out_block[insert_at:insert_at] = [f"DTSTAMP:{now_utc}", f"SEQUENCE:{seq + 1}"]
+    new_lines = lines[:start + 1] + out_block + lines[end:]
+    return fold_lines(new_lines)
+
+
+def set_prop(block, name, new_line):
+    """Replace first `name` line in block with new_line (None removes it)."""
+    out = []
+    replaced = False
+    for line in block:
+        pname = parse_prop(line)[0] if ":" in line else ""
+        if pname == name:
+            if not replaced and new_line is not None:
+                out.append(new_line)
+            replaced = True
+            continue
+        out.append(line)
+    if not replaced and new_line is not None:
+        out.append(new_line)
+    return out
+
+
+def find_task(user, password, uid):
+    """Return (obj_href, etag, ics) for the object containing uid."""
+    for cal_href, _name in vtodo_calendars(user, password):
+        for obj_href, etag, ics in query_vtodos(user, password, cal_href, uid=uid):
+            for todo in parse_todos(ics):
+                _p, val = get_prop(todo, "UID")
+                if val == uid:
+                    return obj_href, etag, ics
+    die(f"no task with UID {uid} found")
+
+
+def put_task(user, password, obj_href, etag, ics_text):
+    headers = {"Content-Type": "text/calendar; charset=utf-8"}
+    if etag:
+        headers["If-Match"] = etag
+    dav_request(user, password, "PUT", f"{BASE_URL}{obj_href}",
+                ics_text.encode("utf-8"), headers)
+
+
+# ---------- cache ----------
+
+def load_cache():
+    try:
+        with open(CACHE_FILE) as f:
+            data = json.load(f)
+        if time.time() - data.get("fetched_at", 0) > CACHE_TTL:
+            return None
+        tasks = data.get("tasks")
+        return tasks if isinstance(tasks, list) else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def save_cache(tasks):
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        tmp = CACHE_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"fetched_at": time.time(), "tasks": tasks}, f)
+        os.replace(tmp, CACHE_FILE)
+    except OSError:
+        pass
+
+
+def invalidate_cache():
+    try:
+        os.remove(CACHE_FILE)
+    except OSError:
+        pass
+
+
+# ---------- list ----------
+
+def fetch_tasks():
+    user, password = load_credentials()
+    today = datetime.now(LOCAL_TZ).date()
+    tasks = []
+    for cal_href, cal_name in vtodo_calendars(user, password):
+        for _obj_href, _etag, ics in query_vtodos(user, password, cal_href):
+            for todo in parse_todos(ics):
+                _p, uid = get_prop(todo, "UID")
+                _p, summary = get_prop(todo, "SUMMARY")
+                if not uid or summary is None:
+                    continue
+                # Skip recurrence exception instances; the master carries the series.
+                if "RECURRENCE-ID" in todo:
+                    continue
+                _p, status = get_prop(todo, "STATUS")
+                status = (status or "NEEDS-ACTION").upper()
+                if status in ("COMPLETED", "CANCELLED"):
+                    continue
+                _p, pct = get_prop(todo, "PERCENT-COMPLETE")
+                try:
+                    if pct is not None and int(pct) >= 100:
+                        continue
+                except ValueError:
+                    pass
+                due_params, due_val = get_prop(todo, "DUE")
+                if due_val is None:
+                    due_params, due_val = get_prop(todo, "DTSTART")
+                no_due = due_val is None
+                due_str = ""
+                has_time = False
+                overdue = False
+                sort_key = ""
+                if not no_due:
+                    parsed, has_time = parse_dt(due_val, due_params or {})
+                    if has_time:
+                        local = parsed.astimezone(LOCAL_TZ)
+                        due_date = local.date()
+                        due_str = local.strftime("%Y-%m-%dT%H:%M:%S")
+                        sort_key = due_str
+                    else:
+                        due_date = parsed
+                        due_str = due_date.isoformat()
+                        sort_key = due_str
+                    overdue = due_date < today
+                    if due_date > today:
+                        continue  # panel shows overdue + today + undated
+                _p, priority = get_prop(todo, "PRIORITY")
+                try:
+                    priority = int(priority) if priority is not None else None
+                except ValueError:
+                    priority = None
+                tasks.append({
+                    "id": uid,
+                    "content": unescape(summary),
+                    "project": cal_name or "Tasks",
+                    "due": due_str,
+                    "has_time": has_time,
+                    "no_due": no_due,
+                    "overdue": overdue,
+                    "recurring": "RRULE" in todo,
+                    "priority": priority,
+                    "status": status,
+                    "_sort": (1 if no_due else 0, sort_key, unescape(summary).lower()),
+                })
+    tasks.sort(key=lambda t: t["_sort"])
+    for t in tasks:
+        del t["_sort"]
+    return tasks
+
+
+def cmd_list():
+    cached = load_cache()
+    if cached is not None:
+        print(json.dumps(cached))
+        return
+    tasks = fetch_tasks()
+    save_cache(tasks)
+    print(json.dumps(tasks))
+
+
+def cmd_refresh():
+    save_cache(fetch_tasks())
+
+
+def cmd_count():
+    """Print "overdueCount\\tdueTodayCount" for the status bar."""
+    tasks = load_cache()
+    if tasks is None:
+        tasks = fetch_tasks()
+        save_cache(tasks)
+    overdue = sum(1 for t in tasks if t["overdue"])
+    today = sum(1 for t in tasks if not t["overdue"] and not t["no_due"])
+    print(f"{overdue}\t{today}")
+
+
+# ---------- mutations ----------
+
+def cmd_add(args):
+    if not args:
+        die('usage: nextcloud-tasks add "Title" [date YYYY-MM-DD] [time HH:MM]')
+    title = args[0]
+    date_s = args[1] if len(args) > 1 else ""
+    time_s = args[2] if len(args) > 2 else ""
+    due_line = None
+    if date_s:
+        try:
+            d = date.fromisoformat(date_s)
+        except ValueError:
+            die(f"bad date: {date_s} (use YYYY-MM-DD)")
+        if time_s:
+            try:
+                hh, mm = time_s.split(":")
+                local = datetime(d.year, d.month, d.day, int(hh), int(mm), tzinfo=LOCAL_TZ)
+            except ValueError:
+                die(f"bad time: {time_s} (use HH:MM)")
+            due_line = f"DUE:{local.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}"
+        else:
+            due_line = f"DUE;VALUE=DATE:{d.strftime('%Y%m%d')}"
+    uid = f"{uuid.uuid4()}@nextcloud-tasks"
+    now_utc = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//nextcloud-tasks//EN",
+        "BEGIN:VTODO",
+        f"UID:{uid}",
+        f"DTSTAMP:{now_utc}",
+        f"SUMMARY:{escape(title)}",
+        "STATUS:NEEDS-ACTION",
+    ]
+    if due_line:
+        lines.append(due_line)
+    lines += ["END:VTODO", "END:VCALENDAR"]
+    user, password = load_credentials()
+    cals = vtodo_calendars(user, password)
+    if not cals:
+        die("no task calendar found")
+    cal_href = next((h for h, n in cals if n.strip().lower() == "tasks"), cals[0][0])
+    dav_request(user, password, "PUT", f"{BASE_URL}{cal_href}{uid}.ics",
+                fold_lines(lines).encode("utf-8"),
+                {"Content-Type": "text/calendar; charset=utf-8"})
+    invalidate_cache()
+    print(json.dumps({"id": uid, "content": title, "due": date_s}))
+
+
+def cmd_delete(args):
+    if not args:
+        die("usage: nextcloud-tasks delete <uid>")
+    uid = args[0]
+    user, password = load_credentials()
+    obj_href, _etag, _ics = find_task(user, password, uid)
+    dav_request(user, password, "DELETE", f"{BASE_URL}{obj_href}")
+    invalidate_cache()
+    print(json.dumps({"deleted": uid}))
+
+
+def cmd_reschedule(args):
+    if len(args) < 2:
+        die("usage: nextcloud-tasks reschedule <uid> <YYYY-MM-DD|none>")
+    uid, when = args[0], args[1]
+    user, password = load_credentials()
+    obj_href, etag, ics = find_task(user, password, uid)
+    todos = parse_todos(ics)
+    todo = next((t for t in todos if get_prop(t, "UID")[1] == uid), None)
+    if todo is None:
+        die(f"task {uid} not found in its calendar object")
+    if "RRULE" in todo:
+        die("recurring tasks can't be rescheduled from the panel")
+
+    if when == "none":
+        def mutate(block):
+            block = set_prop(block, "DUE", None)
+            block = set_prop(block, "DTSTART", None)
+            return block
+    else:
+        try:
+            new_date = date.fromisoformat(when)
+        except ValueError:
+            die(f"bad date: {when} (use YYYY-MM-DD or none)")
+        due_params, due_val = get_prop(todo, "DUE")
+        start_params, start_val = get_prop(todo, "DTSTART")
+        base_params, base_val = (due_params, due_val) if due_val is not None else (start_params, start_val)
+
+        def mutate(block):
+            if base_val is not None:
+                new_due = dt_line("DUE", format_dt_like(base_val, base_params or {}, new_date), base_params or {})
+            else:
+                new_due = f"DUE;VALUE=DATE:{new_date.strftime('%Y%m%d')}"
+            block = set_prop(block, "DUE", new_due)
+            # Keep DTSTART from landing after the new DUE.
+            if start_val is not None:
+                parsed, _ht = parse_dt(start_val, start_params or {})
+                start_date = parsed.astimezone(LOCAL_TZ).date() if isinstance(parsed, datetime) else parsed
+                if start_date > new_date:
+                    new_start = dt_line("DTSTART", format_dt_like(start_val, start_params or {}, new_date), start_params or {})
+                    block = set_prop(block, "DTSTART", new_start)
+            return block
+
+    put_task(user, password, obj_href, etag, modify_todo_ics(ics, uid, mutate))
+    invalidate_cache()
+    print(json.dumps({"rescheduled": uid, "due": when}))
+
+
+def parse_rrule(value):
+    rule = {}
+    for part in value.split(";"):
+        if "=" in part:
+            k, _, v = part.partition("=")
+            rule[k.upper()] = v
+    return rule
+
+
+def add_interval(dt, freq, interval):
+    if freq == "DAILY":
+        return dt + timedelta(days=interval)
+    if freq == "WEEKLY":
+        return dt + timedelta(weeks=interval)
+    if freq == "MONTHLY":
+        month = dt.month - 1 + interval
+        year = dt.year + month // 12
+        month = month % 12 + 1
+        day = min(dt.day, [31, 29 if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) else 28,
+                           31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1])
+        return dt.replace(year=year, month=month, day=day)
+    if freq == "YEARLY":
+        try:
+            return dt.replace(year=dt.year + interval)
+        except ValueError:  # Feb 29 -> Feb 28
+            return dt.replace(year=dt.year + interval, day=28)
+    return None
+
+
+def next_occurrence(todo):
+    """Return (new_dtstart_value, new_due_value_or_None, new_rrule_value_or_None).
+
+    Advances a recurring task past `now`. Returns None when the series is
+    exhausted (UNTIL passed or COUNT spent) or the rule is unsupported.
+    """
+    _p, rrule_val = get_prop(todo, "RRULE")
+    rule = parse_rrule(rrule_val or "")
+    freq = rule.get("FREQ", "").upper()
+    if freq not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+        return None
+    try:
+        interval = int(rule.get("INTERVAL", "1"))
+    except ValueError:
+        interval = 1
+    start_params, start_val = get_prop(todo, "DTSTART")
+    due_params, due_val = get_prop(todo, "DUE")
+    base_params, base_val = (start_params, start_val) if start_val is not None else (due_params, due_val)
+    if base_val is None:
+        return None
+    base, has_time = parse_dt(base_val, base_params or {})
+    if not has_time:
+        base = datetime(base.year, base.month, base.day, tzinfo=LOCAL_TZ)
+    exdates = set()
+    for params, val in todo.get("EXDATE", []):
+        for piece in val.split(","):
+            try:
+                ex, _ = parse_dt(piece, params)
+                exdates.add(ex.astimezone(LOCAL_TZ).date() if isinstance(ex, datetime) else ex)
+            except ValueError:
+                pass
+    until = None
+    if "UNTIL" in rule:
+        try:
+            u, u_time = parse_dt(rule["UNTIL"], {})
+            until = u if u_time else datetime(u.year, u.month, u.day, 23, 59, 59, tzinfo=LOCAL_TZ)
+        except ValueError:
+            until = None
+    count = None
+    if "COUNT" in rule:
+        try:
+            count = int(rule["COUNT"])
+        except ValueError:
+            count = None
+    now = datetime.now(LOCAL_TZ)
+    nxt = base
+    steps = 0
+    while True:
+        nxt = add_interval(nxt, freq, interval)
+        if nxt is None:
+            return None
+        steps += 1
+        if steps > 3660:
+            return None
+        if nxt.astimezone(LOCAL_TZ).date() in exdates:
+            continue
+        if nxt > now:
+            break
+    if until is not None and nxt > until:
+        return None
+    new_rule = None
+    if count is not None:
+        remaining = count - steps
+        if remaining <= 0:
+            return None
+        rule["COUNT"] = str(remaining)
+        new_rule = ";".join(f"{k}={v}" for k, v in rule.items())
+    delta = nxt - base
+
+    def shift(value, params):
+        parsed, ht = parse_dt(value, params or {})
+        if not ht:
+            return (parsed + delta).strftime("%Y%m%d")
+        return format_dt_like(value, params or {}, (parsed + delta).astimezone(LOCAL_TZ).date())
+
+    new_start = shift(start_val, start_params) if start_val is not None else None
+    new_due = shift(due_val, due_params) if due_val is not None else None
+    if new_start is None and new_due is not None:
+        new_start = None
+    return new_start, new_due, new_rule
+
+
+def cmd_complete(args):
+    if not args:
+        die("usage: nextcloud-tasks complete <uid>")
+    uid = args[0]
+    user, password = load_credentials()
+    obj_href, etag, ics = find_task(user, password, uid)
+    todos = parse_todos(ics)
+    todo = next((t for t in todos if get_prop(t, "UID")[1] == uid), None)
+    if todo is None:
+        die(f"task {uid} not found in its calendar object")
+    now_utc = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    advanced = None
+    if "RRULE" in todo and "RECURRENCE-ID" not in todo:
+        advanced = next_occurrence(todo)
+    if advanced is not None:
+        new_start, new_due, new_rule = advanced
+        start_params, _sv = get_prop(todo, "DTSTART")
+        due_params, _dv = get_prop(todo, "DUE")
+
+        def mutate(block):
+            if new_start is not None:
+                block = set_prop(block, "DTSTART", dt_line("DTSTART", new_start, start_params or {}))
+            if new_due is not None:
+                block = set_prop(block, "DUE", dt_line("DUE", new_due, due_params or {}))
+            if new_rule is not None:
+                block = set_prop(block, "RRULE", f"RRULE:{new_rule}")
+            block = set_prop(block, "STATUS", "STATUS:NEEDS-ACTION")
+            block = set_prop(block, "COMPLETED", None)
+            block = set_prop(block, "PERCENT-COMPLETE", None)
+            return block
+
+        put_task(user, password, obj_href, etag, modify_todo_ics(ics, uid, mutate))
+        invalidate_cache()
+        print(json.dumps({"completed": uid, "advanced": True}))
+        return
+
+    def mutate(block):
+        block = set_prop(block, "STATUS", "STATUS:COMPLETED")
+        block = set_prop(block, "COMPLETED", f"COMPLETED:{now_utc}")
+        block = set_prop(block, "PERCENT-COMPLETE", "PERCENT-COMPLETE:100")
+        return block
+
+    put_task(user, password, obj_href, etag, modify_todo_ics(ics, uid, mutate))
+    invalidate_cache()
+    print(json.dumps({"completed": uid}))
+
+
+def usage():
+    print(__doc__.strip().split("\n\n", 1)[0], file=sys.stderr)
+    print('Usage: nextcloud-tasks <list | refresh | count | add "Title" [date] [time] | complete <uid> | delete <uid> | reschedule <uid> <YYYY-MM-DD|none>>', file=sys.stderr)
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "list":
+        cmd_list()
+    elif cmd == "refresh":
+        cmd_refresh()
+    elif cmd == "count":
+        cmd_count()
+    elif cmd == "add":
+        cmd_add(sys.argv[2:])
+    elif cmd == "complete":
+        cmd_complete(sys.argv[2:])
+    elif cmd == "delete":
+        cmd_delete(sys.argv[2:])
+    elif cmd == "reschedule":
+        cmd_reschedule(sys.argv[2:])
+    else:
+        usage()
+        sys.exit(1)
