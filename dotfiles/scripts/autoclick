@@ -1,0 +1,253 @@
+#!/bin/sh
+# Autoclicker backed by ydotool (uinput, works on Wayland).
+#
+#   autoclick                toggle clicking on/off
+#   autoclick toggle         same as above
+#   autoclick start|stop     start or stop the click loop
+#   autoclick status         print "running=0|1 cps=N button=B mode=M"
+#   autoclick cps N          set clicks per second (1-50)
+#   autoclick interval-ms N  set interval in ms (converted to CPS)
+#   autoclick button B       left|right|middle
+#   autoclick mode M         toggle|hold
+#   autoclick press          keybind press: toggle mode toggles, hold mode starts
+#   autoclick release        keybind release: hold mode stops
+#   autoclick <ms>           set interval in ms and start
+#
+# Settings persist in ~/.cache/autoclicker/settings and are re-read on
+# every loop iteration, so CPS/button changes apply live. The loop's
+# pidfile lives in $XDG_RUNTIME_DIR. The loop exits on its own if
+# ydotool fails repeatedly (e.g. ydotoold died), so it never spins
+# forever clicking nothing.
+set -u
+
+SETTINGS_DIR="$HOME/.cache/autoclicker"
+SETTINGS="$SETTINGS_DIR/settings"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+PIDFILE="$RUNTIME_DIR/autoclicker.pid"
+SOCKET="${YDOTOOL_SOCKET:-/run/ydotoold/socket}"
+
+CPS=10
+BUTTON=left
+MODE=toggle
+
+load_settings() {
+    CPS=10
+    BUTTON=left
+    MODE=toggle
+    [ -f "$SETTINGS" ] || return 0
+    while IFS='=' read -r key value; do
+        case "$key" in
+            cps) CPS="$value" ;;
+            button) BUTTON="$value" ;;
+            mode) MODE="$value" ;;
+        esac
+    done < "$SETTINGS"
+    case "$CPS" in ''|*[!0-9]*) CPS=10 ;; esac
+    [ "$CPS" -lt 1 ] && CPS=1
+    [ "$CPS" -gt 50 ] && CPS=50
+    case "$BUTTON" in left|right|middle) ;; *) BUTTON=left ;; esac
+    case "$MODE" in toggle|hold) ;; *) MODE=toggle ;; esac
+}
+
+save_settings() {
+    mkdir -p "$SETTINGS_DIR"
+    printf 'cps=%s\nbutton=%s\nmode=%s\n' "$CPS" "$BUTTON" "$MODE" > "$SETTINGS"
+}
+
+is_running() {
+    [ -f "$PIDFILE" ] || return 1
+    pid=$(cat "$PIDFILE" 2>/dev/null) || return 1
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+# ydotool needs write access to the ydotoold socket (group ydotool).
+# A session started before the group was granted does not have it yet;
+# fall back to sg so the keybind works without a re-login.
+ydotool_cmd() {
+    if [ -w "$SOCKET" ]; then
+        ydotool "$@"
+    else
+        sg ydotool -c "ydotool $*"
+    fi
+}
+
+button_code() {
+    case "$1" in
+        right) printf '0xC1' ;;
+        middle) printf '0xC2' ;;
+        *) printf '0xC0' ;;
+    esac
+}
+
+run_loop() {
+    printf '%s\n' "$$" > "$PIDFILE"
+    trap 'rm -f "$PIDFILE"' EXIT
+    trap 'exit 0' INT TERM
+    # Grace period so the click/keypress that started us does not
+    # immediately retrigger whatever is under the cursor.
+    sleep 0.3
+    fails=0
+    next=$(date +%s%N)
+    while :; do
+        load_settings
+        interval_ns=$((1000000000 / CPS))
+        if ydotool_cmd click "$(button_code "$BUTTON")" >/dev/null 2>&1; then
+            fails=0
+        else
+            fails=$((fails + 1))
+            [ "$fails" -ge 10 ] && exit 1
+        fi
+        next=$((next + interval_ns))
+        now=$(date +%s%N)
+        delay_ns=$((next - now))
+        if [ "$delay_ns" -gt 0 ]; then
+            sleep "$(awk -v ns="$delay_ns" 'BEGIN { printf "%.6f", ns / 1000000000 }')"
+        else
+            # Fell behind (ydotool latency at high CPS): resync
+            # instead of bursting to catch up.
+            next=$now
+        fi
+    done
+}
+
+start() {
+    is_running && return 0
+    [ -S "$SOCKET" ] || return 1
+    rm -f "$PIDFILE"
+    setsid "$0" __loop >/dev/null 2>&1 < /dev/null &
+    i=0
+    while [ "$i" -lt 20 ]; do
+        is_running && return 0
+        sleep 0.05
+        i=$((i + 1))
+    done
+    return 1
+}
+
+stop() {
+    if is_running; then
+        kill "$(cat "$PIDFILE")" 2>/dev/null || true
+        i=0
+        while is_running && [ "$i" -lt 20 ]; do
+            sleep 0.05
+            i=$((i + 1))
+        done
+        is_running && kill -9 "$(cat "$PIDFILE")" 2>/dev/null || true
+    fi
+    rm -f "$PIDFILE"
+}
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 || return 0
+    notify-send "Autoclicker" "$1" >/dev/null 2>&1 || true
+}
+
+cmd_toggle() {
+    load_settings
+    if is_running; then
+        stop
+        notify "Off"
+    else
+        if start; then
+            notify "On - $CPS CPS, $BUTTON button"
+        else
+            notify "Failed to start (is ydotoold running?)"
+            return 1
+        fi
+    fi
+}
+
+set_cps_from_ms() {
+    ms="$1"
+    case "$ms" in ''|*[!0-9]*|0) return 1 ;; esac
+    CPS=$(( (1000 + ms / 2) / ms ))
+    [ "$CPS" -lt 1 ] && CPS=1
+    [ "$CPS" -gt 50 ] && CPS=50
+}
+
+cmd="${1:-toggle}"
+case "$cmd" in
+    __loop)
+        run_loop
+        ;;
+    toggle)
+        cmd_toggle
+        ;;
+    start)
+        load_settings
+        if start; then
+            notify "On - $CPS CPS, $BUTTON button"
+        else
+            notify "Failed to start (is ydotoold running?)"
+            exit 1
+        fi
+        ;;
+    stop)
+        stop
+        notify "Off"
+        ;;
+    status)
+        load_settings
+        if is_running; then r=1; else r=0; fi
+        printf 'running=%s cps=%s button=%s mode=%s\n' "$r" "$CPS" "$BUTTON" "$MODE"
+        ;;
+    press)
+        load_settings
+        if [ "$MODE" = "hold" ]; then
+            start
+        else
+            cmd_toggle
+        fi
+        ;;
+    release)
+        load_settings
+        if [ "$MODE" = "hold" ]; then
+            stop
+        fi
+        ;;
+    cps)
+        load_settings
+        case "${2:-}" in ''|*[!0-9]*) echo "usage: autoclick cps <1-50>" >&2; exit 1 ;; esac
+        CPS="$2"
+        [ "$CPS" -lt 1 ] && CPS=1
+        [ "$CPS" -gt 50 ] && CPS=50
+        save_settings
+        ;;
+    interval-ms)
+        load_settings
+        set_cps_from_ms "${2:-}" || { echo "usage: autoclick interval-ms <ms>" >&2; exit 1; }
+        save_settings
+        ;;
+    button)
+        load_settings
+        case "${2:-}" in
+            left|right|middle) BUTTON="$2" ;;
+            *) echo "usage: autoclick button <left|right|middle>" >&2; exit 1 ;;
+        esac
+        save_settings
+        ;;
+    mode)
+        load_settings
+        case "${2:-}" in
+            toggle|hold) MODE="$2" ;;
+            *) echo "usage: autoclick mode <toggle|hold>" >&2; exit 1 ;;
+        esac
+        save_settings
+        ;;
+    ''|*[!0-9]*)
+        echo "usage: autoclick [toggle|start|stop|status|cps N|interval-ms N|button B|mode M|press|release|<ms>]" >&2
+        exit 1
+        ;;
+    *)
+        # Bare number: interval in ms, set it and start.
+        load_settings
+        set_cps_from_ms "$cmd" || exit 1
+        save_settings
+        if start; then
+            notify "On - $CPS CPS, $BUTTON button"
+        else
+            notify "Failed to start (is ydotoold running?)"
+            exit 1
+        fi
+        ;;
+esac

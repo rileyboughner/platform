@@ -6405,6 +6405,10 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         property bool animationsEnabled: true
         property int borderSize: 2
         property bool borderAnimationEnabled: true
+        property bool autoclickerRunning: false
+        property int autoclickerCps: 10
+        property string autoclickerButton: "left"
+        property string autoclickerMode: "toggle"
         property string settingsError: ""
 
         function refreshThemes() {
@@ -6452,6 +6456,44 @@ property string fontFamily: "JetBrainsMono Nerd Font"
         function toggleAnimations() {
             settingsAnimationsToggleProcess.running = true
         }
+        function refreshAutoclicker() {
+            autoclickerStatusProcess.running = true
+        }
+        function toggleAutoclicker() {
+            autoclickerToggleProcess.running = true
+        }
+        function setAutoclickerCps(v) {
+            autoclickerSetProcess.command = [
+                Quickshell.env("HOME") + "/.platform/dotfiles/scripts/autoclick",
+                "cps",
+                String(v)
+            ]
+            autoclickerSetProcess.running = true
+        }
+        function stepAutoclickerCps(dir) {
+            const c = settingsPanel.autoclickerCps
+            // 1-CPS steps under 10, 5-CPS steps at/above it, so the
+            // 1-50 range stays quick to cross without losing fine
+            // control at slow speeds.
+            const step = dir > 0 ? (c >= 10 ? 5 : 1) : (c > 10 ? 5 : 1)
+            settingsPanel.setAutoclickerCps(Math.max(1, Math.min(50, c + dir * step)))
+        }
+        function setAutoclickerButton(b) {
+            autoclickerSetProcess.command = [
+                Quickshell.env("HOME") + "/.platform/dotfiles/scripts/autoclick",
+                "button",
+                b
+            ]
+            autoclickerSetProcess.running = true
+        }
+        function setAutoclickerMode(m) {
+            autoclickerSetProcess.command = [
+                Quickshell.env("HOME") + "/.platform/dotfiles/scripts/autoclick",
+                "mode",
+                m
+            ]
+            autoclickerSetProcess.running = true
+        }
 
         WlrLayershell.layer: WlrLayer.Top
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
@@ -6476,6 +6518,7 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                 settingsPanel.refreshAnimationsState()
                 settingsPanel.refreshBorderSizeState()
                 settingsPanel.refreshBorderAnimationState()
+                settingsPanel.refreshAutoclicker()
             }
         }
 
@@ -6652,6 +6695,65 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                     settingsPanel.settingsError = "border animation toggle failed"
                 }
             }
+        }
+
+        Process {
+            id: autoclickerStatusProcess
+
+            // "running=0|1 cps=N button=B mode=M" from the script,
+            // which reads the pidfile + ~/.cache/autoclicker/settings,
+            // so the panel always shows the script's real state
+            // (including keybind toggles), never QML memory alone.
+            command: [Quickshell.env("HOME") + "/.platform/dotfiles/scripts/autoclick", "status"]
+
+            stdout: StdioCollector {
+                onStreamFinished: {
+                    const m = {}
+                    for (const part of text.trim().split(/\s+/)) {
+                        const kv = part.split("=")
+                        if (kv.length === 2) m[kv[0]] = kv[1]
+                    }
+                    settingsPanel.autoclickerRunning = m.running === "1"
+                    const c = parseInt(m.cps, 10)
+                    if (!isNaN(c)) settingsPanel.autoclickerCps = Math.max(1, Math.min(50, c))
+                    if (m.button) settingsPanel.autoclickerButton = m.button
+                    if (m.mode) settingsPanel.autoclickerMode = m.mode
+                }
+            }
+        }
+
+        Process {
+            id: autoclickerToggleProcess
+
+            command: [Quickshell.env("HOME") + "/.platform/dotfiles/scripts/autoclick", "toggle"]
+
+            onExited: (exitCode) => {
+                if (exitCode !== 0) {
+                    settingsPanel.settingsError = "autoclicker toggle failed"
+                }
+                settingsPanel.refreshAutoclicker()
+            }
+        }
+
+        Process {
+            id: autoclickerSetProcess
+
+            onExited: (exitCode) => {
+                if (exitCode !== 0) {
+                    settingsPanel.settingsError = "autoclicker setting failed"
+                }
+                settingsPanel.refreshAutoclicker()
+            }
+        }
+
+        // Keep the section truthful while the panel is open (the
+        // SUPER+ALT+A keybind can start/stop the loop at any time).
+        Timer {
+            interval: 1000
+            repeat: true
+            running: settingsPanel.visible
+
+            onTriggered: settingsPanel.refreshAutoclicker()
         }
 
         // ---- Theme row delegate ----
@@ -7076,6 +7178,288 @@ property string fontFamily: "JetBrainsMono Nerd Font"
                         MouseArea {
                             anchors.fill: parent
                             onClicked: settingsPanel.toggleBorderAnimation()
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: root.colMuted
+                        opacity: 0.4
+                    }
+
+                    Text {
+                        text: "Autoclicker"
+                        topPadding: 6
+                        color: root.colAccent
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize
+                            bold: true
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 34
+                        color: "transparent"
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            text: settingsPanel.autoclickerRunning ? "On" : "Off"
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            width: 38
+                            height: 20
+                            radius: 10
+
+                            color: settingsPanel.autoclickerRunning ? root.colAccent : "transparent"
+                            border.color: settingsPanel.autoclickerRunning ? root.colAccent : root.colMuted
+                            border.width: 1
+
+                            Rectangle {
+                                width: 14
+                                height: 14
+                                radius: 7
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: settingsPanel.autoclickerRunning ? parent.width - width - 3 : 3
+
+                                color: settingsPanel.autoclickerRunning ? root.colBg : root.colMuted
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: settingsPanel.toggleAutoclicker()
+                        }
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 92
+                            text: "Speed"
+                            elide: Text.ElideRight
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize - 1
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            radius: 6
+                            color: "transparent"
+                            border.color: root.colAccent
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "-"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: settingsPanel.autoclickerCps > 1
+
+                                onClicked: settingsPanel.stepAutoclickerCps(-1)
+                            }
+                        }
+
+                        Text {
+                            Layout.preferredWidth: 124
+                            horizontalAlignment: Text.AlignHCenter
+                            text: settingsPanel.autoclickerCps + " CPS · " + Math.round(1000 / settingsPanel.autoclickerCps) + "ms"
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize
+                                bold: true
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            radius: 6
+                            color: "transparent"
+                            border.color: root.colAccent
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: root.colFg
+
+                                font {
+                                    family: root.fontFamily
+                                    pixelSize: root.fontSize
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: settingsPanel.autoclickerCps < 50
+
+                                onClicked: settingsPanel.stepAutoclickerCps(1)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 92
+                            text: "Button"
+                            elide: Text.ElideRight
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize - 1
+                            }
+                        }
+
+                        Repeater {
+                            model: ["left", "right", "middle"]
+
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property bool isActive: settingsPanel.autoclickerButton === modelData
+
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 28
+                                radius: 6
+                                color: isActive
+                                    ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.12)
+                                    : (segmentArea.containsMouse
+                                        ? Qt.rgba(root.colFg.r, root.colFg.g, root.colFg.b, 0.06)
+                                        : "transparent")
+                                border.color: isActive ? root.colAccent : root.colMuted
+                                border.width: 1
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                                    color: isActive ? root.colAccent : root.colFg
+
+                                    font {
+                                        family: root.fontFamily
+                                        pixelSize: root.fontSize - 1
+                                        bold: isActive
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: segmentArea
+
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+
+                                    onClicked: settingsPanel.setAutoclickerButton(modelData)
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 92
+                            text: "Mode"
+                            elide: Text.ElideRight
+                            color: root.colFg
+
+                            font {
+                                family: root.fontFamily
+                                pixelSize: root.fontSize - 1
+                            }
+                        }
+
+                        Repeater {
+                            model: ["toggle", "hold"]
+
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property bool isActive: settingsPanel.autoclickerMode === modelData
+
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 28
+                                radius: 6
+                                color: isActive
+                                    ? Qt.rgba(root.colAccent.r, root.colAccent.g, root.colAccent.b, 0.12)
+                                    : (modeSegmentArea.containsMouse
+                                        ? Qt.rgba(root.colFg.r, root.colFg.g, root.colFg.b, 0.06)
+                                        : "transparent")
+                                border.color: isActive ? root.colAccent : root.colMuted
+                                border.width: 1
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                                    color: isActive ? root.colAccent : root.colFg
+
+                                    font {
+                                        family: root.fontFamily
+                                        pixelSize: root.fontSize - 1
+                                        bold: isActive
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: modeSegmentArea
+
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+
+                                    onClicked: settingsPanel.setAutoclickerMode(modelData)
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: "SUPER+ALT+A toggles. In hold mode, clicks run only while the keys are held."
+                        color: root.colMuted
+
+                        font {
+                            family: root.fontFamily
+                            pixelSize: root.fontSize - 2
                         }
                     }
 
