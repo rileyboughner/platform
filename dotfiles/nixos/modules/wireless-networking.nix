@@ -17,7 +17,7 @@ in
     # "connecting" forever, so NM never reports startup-complete and the
     # unit times out (switch exits 4). Plain online check is what
     # network-online.target needs: a real connection (wifi) activated.
-    serviceConfig.ExecStart = lib.mkForce "${pkgs.networkmanager}/bin/nm-online -t 60";
+    serviceConfig.ExecStart = lib.mkForce [ "" "${pkgs.networkmanager}/bin/nm-online -t 60" ];
   };
 
   # Order Home Manager activation after real connectivity (NM + tailscale,
