@@ -97,9 +97,12 @@ function renderServer(data) {
 
   const grid = el("div", { class: "server-grid" });
   const host = data.host || {};
-  grid.appendChild(
-    metricTile("CPU", host.cpu_percent, host.cpu_percent != null ? `${host.cpu_percent}%` : "—")
-  );
+  const diskPct =
+    data.disk && data.disk.total ? (data.disk.used / data.disk.total) * 100 : null;
+  const diskLabel = data.disk
+    ? `${formatBytes(data.disk.used)} / ${formatBytes(data.disk.total)}`
+    : "—";
+  grid.appendChild(metricTile("/mnt/tank", diskPct, diskLabel));
   const ramPct =
     host.memory_used_bytes != null && host.memory_total_bytes
       ? (host.memory_used_bytes / host.memory_total_bytes) * 100
@@ -109,12 +112,9 @@ function renderServer(data) {
       ? `${formatBytes(host.memory_used_bytes)} / ${formatBytes(host.memory_total_bytes)}`
       : "—";
   grid.appendChild(metricTile("RAM", ramPct, ramLabel));
-  const diskPct =
-    data.disk && data.disk.total ? (data.disk.used / data.disk.total) * 100 : null;
-  const diskLabel = data.disk
-    ? `${formatBytes(data.disk.used)} / ${formatBytes(data.disk.total)}`
-    : "—";
-  grid.appendChild(metricTile("/mnt/tank", diskPct, diskLabel));
+  grid.appendChild(
+    metricTile("CPU", host.cpu_percent, host.cpu_percent != null ? `${host.cpu_percent}%` : "—")
+  );
   grid.appendChild(
     el("div", { class: "stat-tile" }, [
       el("div", { class: "stat-label", text: "Uptime" }),
