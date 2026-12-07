@@ -344,46 +344,46 @@ body {
   color: var(--color-semantic-text-subtle);
 }
 
-.bar-wrap {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-8);
-  min-width: 90px;
-}
-
-.bar-track {
-  flex: 1 0 48px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: var(--color-semantic-overlay);
+/* Main-server metric tiles: the percentage fill covers the whole tile
+   and the label + value are inlaid over it. The text renders twice --
+   light for the unfilled area, dark clipped to the filled area -- so it
+   stays readable on both sides of the fill edge. */
+.metric-tile {
+  position: relative;
   overflow: hidden;
+  padding: 0;
 }
 
-.bar-fill {
-  height: 100%;
+.metric-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
   background: var(--color-semantic-accent);
-  border-radius: var(--radius-full);
 }
 
-.bar-label {
-  font-size: var(--font-size-12);
-  color: var(--color-semantic-text-subtle);
-  white-space: nowrap;
+.metric-content {
+  position: relative;
+  padding: var(--spacing-12);
 }
 
-/* Server card totals: the bar spans the full tile width, numbers below it. */
-.stat-tile .bar-wrap {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--spacing-6);
+.metric-content-fill {
+  position: absolute;
+  inset: 0;
 }
 
-.stat-tile .bar-track {
-  flex: none;
+.metric-content-fill .stat-label {
+  color: rgba(11, 11, 12, 0.6);
 }
 
-.stat-tile .bar-label {
-  font-size: var(--font-size-14);
+.metric-value {
+  font-size: var(--font-size-20);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--font-line-height-tight, 1.2);
+}
+
+.metric-content-fill .metric-value {
+  color: var(--color-semantic-background);
 }
 
 .actions-cell {

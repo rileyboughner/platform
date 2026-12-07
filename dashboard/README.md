@@ -2,7 +2,9 @@
 
 Password-protected. Services card groups every Docker container and
 Kubernetes pod by purpose, with per-group storage totals and
-CPU/Memory/Storage usage bars, plus Start/Stop controls. Also shows
+CPU/Memory/Storage numbers as plain text, plus Start/Stop controls.
+The Server card's CPU/RAM/disk tiles fill proportionally to their
+percentage with the values inlaid over the fill. Also shows
 Seerr request status (pending/processing only — available requests are
 filtered out) and server/container status.
 

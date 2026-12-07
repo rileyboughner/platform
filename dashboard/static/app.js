@@ -42,20 +42,29 @@ function statusSlug(status) {
   return status.toLowerCase().replace(/\s+/g, "-");
 }
 
-// Compact loading-bar indicator with the numeric value alongside the fill.
-// percent is 0-100 or null (no bar, just the label).
-function bar(percent, label) {
-  const wrap = el("div", { class: "bar-wrap" });
-  if (percent != null) {
-    const pct = Math.max(0, Math.min(100, percent));
-    const track = el("div", { class: "bar-track" });
-    const fill = el("div", { class: "bar-fill" });
-    fill.style.width = `${pct}%`;
-    track.appendChild(fill);
-    wrap.appendChild(track);
-  }
-  wrap.appendChild(el("span", { class: "bar-label", text: label }));
-  return wrap;
+// Main-server metric tile: the percentage fill covers the whole tile
+// (full-bleed, width = percent) and the label + value are inlaid over it.
+// The text renders twice -- a light layer for the unfilled area and a
+// dark layer clipped to the filled area -- so it stays readable on both
+// sides of the fill edge. percent is 0-100 or null (no fill).
+function metricTile(label, percent, value) {
+  const tile = el("div", { class: "stat-tile metric-tile" });
+  const pct = percent != null ? Math.max(0, Math.min(100, percent)) : 0;
+  const fill = el("div", { class: "metric-fill" });
+  fill.style.width = `${pct}%`;
+  tile.appendChild(fill);
+  const content = () =>
+    el("div", { class: "metric-content" }, [
+      el("div", { class: "stat-label", text: label }),
+      el("div", { class: "metric-value", text: value }),
+    ]);
+  tile.appendChild(content());
+  const inlay = content();
+  inlay.classList.add("metric-content-fill");
+  inlay.setAttribute("aria-hidden", "true");
+  inlay.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+  tile.appendChild(inlay);
+  return tile;
 }
 
 function renderSeerr(data) {
@@ -89,10 +98,7 @@ function renderServer(data) {
   const grid = el("div", { class: "server-grid" });
   const host = data.host || {};
   grid.appendChild(
-    el("div", { class: "stat-tile" }, [
-      el("div", { class: "stat-label", text: "CPU" }),
-      bar(host.cpu_percent, host.cpu_percent != null ? `${host.cpu_percent}%` : "—"),
-    ])
+    metricTile("CPU", host.cpu_percent, host.cpu_percent != null ? `${host.cpu_percent}%` : "—")
   );
   const ramPct =
     host.memory_used_bytes != null && host.memory_total_bytes
@@ -102,23 +108,13 @@ function renderServer(data) {
     host.memory_used_bytes != null && host.memory_total_bytes != null
       ? `${formatBytes(host.memory_used_bytes)} / ${formatBytes(host.memory_total_bytes)}`
       : "—";
-  grid.appendChild(
-    el("div", { class: "stat-tile" }, [
-      el("div", { class: "stat-label", text: "RAM" }),
-      bar(ramPct, ramLabel),
-    ])
-  );
+  grid.appendChild(metricTile("RAM", ramPct, ramLabel));
   const diskPct =
     data.disk && data.disk.total ? (data.disk.used / data.disk.total) * 100 : null;
   const diskLabel = data.disk
     ? `${formatBytes(data.disk.used)} / ${formatBytes(data.disk.total)}`
     : "—";
-  grid.appendChild(
-    el("div", { class: "stat-tile" }, [
-      el("div", { class: "stat-label", text: "/mnt/tank" }),
-      bar(diskPct, diskLabel),
-    ])
-  );
+  grid.appendChild(metricTile("/mnt/tank", diskPct, diskLabel));
   grid.appendChild(
     el("div", { class: "stat-tile" }, [
       el("div", { class: "stat-label", text: "Uptime" }),
@@ -242,7 +238,6 @@ function renderServices(data) {
   const groupOrder = data.group_order || [];
   const groupStorage = data.group_storage || {};
   const storageReady = !!data.storage_ready;
-  const diskTotal = (data.server || {}).disk ? data.server.disk.total : null;
 
   const body = document.querySelector("#card-services .card-body");
   const existingFilter = body.querySelector(".services-filter");
@@ -267,13 +262,10 @@ function renderServices(data) {
       dot: serviceDot("Docker", c.state),
       cpu: c.cpu_percent != null ? `${c.cpu_percent}%` : "—",
       cpuNum: c.cpu_percent != null ? c.cpu_percent : null,
-      cpuPct: c.cpu_percent != null ? c.cpu_percent : null,
       memory: c.memory_bytes != null ? formatBytes(c.memory_bytes) : "—",
       memNum: c.memory_bytes != null ? c.memory_bytes : null,
-      memPct: c.memory_bytes != null && c.memory_limit_bytes ? (c.memory_bytes / c.memory_limit_bytes) * 100 : null,
       storage: storageNum != null ? formatBytes(storageNum) : "—",
       storageNum,
-      storagePct: storageNum != null && diskTotal ? (storageNum / diskTotal) * 100 : null,
       ready: "—",
       readyNum: null,
       restarts: "—",
@@ -297,13 +289,10 @@ function renderServices(data) {
       dot: serviceDot("Kubernetes", p.status),
       cpu: "—",
       cpuNum: null,
-      cpuPct: null,
       memory: "—",
       memNum: null,
-      memPct: null,
       storage: storageNum != null ? formatBytes(storageNum) : "—",
       storageNum,
-      storagePct: storageNum != null && diskTotal ? (storageNum / diskTotal) * 100 : null,
       ready: p.ready,
       readyNum: readyMatch ? parseInt(readyMatch[1], 10) : null,
       restarts: String(p.restarts),
@@ -405,9 +394,9 @@ function renderServices(data) {
           nameCell,
           el("td", {}, [el("span", { class: "badge", text: s.source })]),
           el("td", { text: s.status }),
-          el("td", {}, [bar(s.cpuPct, s.cpu)]),
-          el("td", {}, [bar(s.memPct, s.memory)]),
-          el("td", {}, [bar(s.storagePct, s.storage)]),
+          el("td", { text: s.cpu }),
+          el("td", { text: s.memory }),
+          el("td", { text: s.storage }),
           el("td", { text: s.ready }),
           el("td", { text: s.restarts }),
           actionCell(s),
