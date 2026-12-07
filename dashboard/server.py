@@ -49,6 +49,14 @@ DASHBOARD_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
 # more cryptic names need explaining; anything not listed shows as-is.
 DISPLAY_NAMES = {
     "epg": "EPG (TV Guide for Jellyfin)",
+    "wud": "What's Up Docker (update checker)",
+    "ntfy": "ntfy (notifications)",
+    "radicale": "Radicale (CalDAV/CardDAV)",
+    "mc-ondemand": "Minecraft on-demand proxy",
+    "reel-reel-server-1": "Reel server",
+    "reel-reel-web-1": "Reel web",
+    "docker-weave-server-1": "Weave server",
+    "docker-weave-web-1": "Weave web",
 }
 
 
@@ -71,15 +79,16 @@ GROUPS = {
     "Media": [
         "jellyfin", "sonarr", "radarr", "lidarr", "prowlarr", "readarr",
         "audiobookshelf", "movie-wheel", "seerr", "epg",
+        "reel-reel-server-1", "reel-reel-web-1",
     ],
     "Downloads": ["qbittorrent", "gluetun"],
     "Photos": [
         "immich_server", "immich_machine_learning", "immich_postgres", "immich_redis",
     ],
-    "Files & Sync": ["nextcloud", "nextcloud-db", "nextcloud-redis", "syncthing"],
+    "Files & Sync": ["nextcloud", "nextcloud-db", "nextcloud-redis", "syncthing", "radicale"],
     "Home": ["homeassistant", "frigate"],
     "Apps": [
-        "beast", "class", "dashboard", "minecraft", "windows",
+        "beast", "class", "dashboard", "goals", "gitea", "minecraft", "mc-ondemand",
         "docker-weave-web-1", "docker-weave-server-1", "homer",
     ],
     "Network & Auth": [
@@ -88,7 +97,7 @@ GROUPS = {
     ],
     "Monitoring": [
         "monitoring-grafana", "alertmanager", "monitoring-kube-prometheus-operator",
-        "monitoring-kube-state-metrics", "monitoring-prometheus-node-exporter", "prometheus",
+        "monitoring-kube-state-metrics", "monitoring-prometheus-node-exporter", "prometheus", "ntfy", "wud",
     ],
     "System": [
         "coredns", "traefik", "svclb-traefik", "local-path-provisioner",
