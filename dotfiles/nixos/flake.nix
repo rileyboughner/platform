@@ -19,6 +19,11 @@
 
     agenix.url = "github:ryantm/agenix";
     agenix.inputs.nixpkgs.follows = "nixpkgs";
+
+    weave-tui = {
+      url = "git+https://git.rileyboughner.dev/rileyboughner/weave-tui";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs = { self, nixpkgs, home-manager, ... } @inputs: 

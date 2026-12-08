@@ -2,6 +2,7 @@
   config,
   pkgs,
   username,
+  inputs,
   ...
 }:
 let
@@ -81,6 +82,9 @@ in
       src = ../../scripts/todo-tui;
       vendorHash = "sha256-SMhllO87YlmySHroKfPq1pHb67CwHaZ3XMp3t983etc=";
     })
+
+    # Terminal music player for Weave (git.rileyboughner.dev/rileyboughner/weave-tui)
+    inputs.weave-tui.packages.x86_64-linux.default
   ];
 
   # Native Wayland instead of XWayland - avoids XWayland window-creation
