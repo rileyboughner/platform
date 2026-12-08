@@ -88,7 +88,7 @@ GROUPS = {
     "Files & Sync": ["nextcloud", "nextcloud-db", "nextcloud-redis", "syncthing", "radicale"],
     "Home": ["homeassistant", "frigate"],
     "Apps": [
-        "beast", "class", "dashboard", "goals", "gitea", "minecraft", "mc-ondemand",
+        "beast", "class", "dashboard", "goals", "gitea", "minecraft", "mc-ondemand", "practice",
         "docker-weave-web-1", "docker-weave-server-1", "homer",
     ],
     "Network & Auth": [

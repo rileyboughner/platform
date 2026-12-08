@@ -1,0 +1,24 @@
+services:
+  practice:
+    image: python:3-alpine
+    container_name: practice
+    restart: unless-stopped
+    user: "1001:982"
+    command: ["python", "/app/app.py"]
+    environment:
+      - PRACTICE_DATA=/data
+      - PRACTICE_PORT=8102
+      - PRACTICE_WEAVE_URL=http://docker-weave-server-1:4533
+    ports:
+      - "8102:8102"
+    volumes:
+      - /mnt/tank/files/projects/practice/app.py:/app/app.py:ro
+      - /mnt/tank/services/practice:/data
+    networks:
+      - proxy_net
+      - docker_default
+networks:
+  proxy_net:
+    external: true
+  docker_default:
+    external: true
