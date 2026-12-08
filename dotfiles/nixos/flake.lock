@@ -432,11 +432,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796708840,
-        "narHash": "sha256-3D9LXW1M7bq0P7kEFbprQoyV6N2IYOHnRkVHghdLJK8=",
+        "lastModified": 1796709123,
+        "narHash": "sha256-0w+RVL8ylvzmvpIsvB7Z7NDDTRMT4FgsBXz5+xeUsjM=",
         "ref": "refs/heads/main",
-        "rev": "1187452490a1eb64ee576a2f24a74a528978767d",
-        "revCount": 5,
+        "rev": "0a6597e3136b897c7a9634dc23938623c52e8c48",
+        "revCount": 6,
         "type": "git",
         "url": "https://git.rileyboughner.dev/rileyboughner/weave-tui"
       },
