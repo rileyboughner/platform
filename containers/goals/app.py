@@ -118,6 +118,7 @@ def seed_state():
         },
         "runs": [],
         "pipeline": {"applications": 0, "screens": 0, "interviews": 0, "offers": 0},
+        "applications": [],
     }
 
 
@@ -333,7 +334,16 @@ function render(){
       <div class="pcell"><div class="v">${S.pipeline[k]}</div><div class="l">${pipeLabels[k]}</div>
       <div class="btns"><button class="ghost" data-act="pipe" data-k="${k}" data-d="-1">−</button><button data-act="pipe" data-k="${k}" data-d="1">+</button></div></div>`).join("")}
     </div>
-    <p class="small">Milestones for the job goal live in the goals overview above.</p>
+    <div id="applist">${(S.applications||[]).map((a,i)=>`
+      <div class="runrow"><span class="mi">${esc(a.company)}</span><span>${esc(a.role)}</span><span class="dt">${esc(a.date||"")}</span><span>${esc(a.status||"")}</span>
+      <button class="ghost" data-act="appstatus" data-i="${i}">Status</button>
+      <button class="del" data-act="delapp" data-i="${i}" title="Delete">×</button></div>`).join("")||`<p class="small">No applications tracked yet.</p>`}</div>
+    <div class="form3">
+      <input type="text" id="app-company" placeholder="Company">
+      <input type="text" id="app-role" placeholder="Role">
+      <input type="text" id="app-status" placeholder="Status">
+      <button data-act="addapp">Add application</button>
+    </div>
   </section>
   <footer>goals.rileyboughner.dev · <button data-act="logout">Log out</button></footer>
   </main>`;
@@ -350,6 +360,9 @@ document.addEventListener("click",async e=>{
     else if(a==="addrun"){const miles=parseFloat($("#run-miles").value);if(!(miles>0))return alert("Enter a distance.");await mutate("/api/run/add",{date:$("#run-date").value,miles,note:$("#run-note").value.trim()});}
     else if(a==="delrun"){if(confirm("Delete this run?"))await mutate("/api/run/delete",{index:+el.dataset.i});}
     else if(a==="pipe")await mutate("/api/pipeline",{key:el.dataset.k,delta:+el.dataset.d});
+    else if(a==="addapp"){const c=$("#app-company").value.trim();if(!c)return alert("Company required.");await mutate("/api/application/add",{company:c,role:$("#app-role").value.trim(),status:$("#app-status").value.trim()});}
+    else if(a==="delapp"){if(confirm("Delete this application?"))await mutate("/api/application/delete",{index:+el.dataset.i});}
+    else if(a==="appstatus"){const a2=S.applications[+el.dataset.i];const v=prompt("Status:",a2.status||"");if(v!==null)await mutate("/api/application/status",{index:+el.dataset.i,status:v.trim()});}
     else if(a==="logout"){await api("/api/logout",{});location.reload();}
   }catch(err){alert(err.message);}
 });
@@ -562,6 +575,28 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 return "bad delta"
             st["pipeline"][key] = max(0, st["pipeline"][key] + delta)
+        elif path == "/api/application/add":
+            company = str(data.get("company") or "").strip()[:100]
+            if not company:
+                return "bad company"
+            st.setdefault("applications", []).append({
+                "company": company,
+                "role": str(data.get("role") or "")[:150],
+                "status": str(data.get("status") or "")[:150],
+                "date": str(data.get("date") or date.today().isoformat())[:10],
+            })
+        elif path == "/api/application/delete":
+            i = data.get("index")
+            apps = st.setdefault("applications", [])
+            if not isinstance(i, int) or not (0 <= i < len(apps)):
+                return "bad application"
+            apps.pop(i)
+        elif path == "/api/application/status":
+            i = data.get("index")
+            apps = st.setdefault("applications", [])
+            if not isinstance(i, int) or not (0 <= i < len(apps)):
+                return "bad application"
+            apps[i]["status"] = str(data.get("status") or "")[:150]
         else:
             return "unknown route"
         return None
