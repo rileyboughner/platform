@@ -1,0 +1,20 @@
+services:
+  jobs:
+    image: python:3-alpine
+    container_name: jobs
+    restart: unless-stopped
+    user: "1001:982"
+    command: ["python", "/app/app.py"]
+    environment:
+      - JOBS_DATA=/data
+      - JOBS_PORT=8103
+    ports:
+      - "8103:8103"
+    volumes:
+      - /home/admin/.platform/containers/jobs/app.py:/app/app.py:ro
+      - /mnt/tank/services/jobs:/data
+    networks:
+      - proxy_net
+networks:
+  proxy_net:
+    external: true
