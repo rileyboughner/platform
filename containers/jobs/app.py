@@ -45,24 +45,34 @@ button{cursor:pointer}button:hover{background:#1f1f1f}
 .stat .v{font-size:24px;font-weight:650}.stat .l{color:#8a8a8a;font-size:11px;text-transform:uppercase;letter-spacing:.08em}</style></head><body>
 <h1>Job applications</h1><div class=sub>Platform / DevSecOps · graduating May 2027</div><div id=app></div>
 <script>
-let S=null;
+let S=null,F='all',Q='',SK='date',SD=-1;
 async function api(p,b){const r=await fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 async function load(){try{S=await api("/api/state");render()}catch(e){auth(e.message)}}
 function auth(mode){document.querySelector("#app").innerHTML=`<p>${mode==="setup"?"First visit: create the password.":"Enter password."}</p>
 <input type=password id=pw> <button onclick=login("${mode}")>${mode==="setup"?"Create":"Log in"}</button>`}
 async function login(mode){try{await api(mode==="setup"?"/api/setup":"/api/login",{password:document.querySelector("#pw").value});load()}catch(e){alert(e.message)}}
-function render(){const a=S.applications;
-const cls=x=>x.date?"submitted":/progress/i.test(x.status)?"progress":"target";
+function render(){let a=S.applications.map((x,i)=>({...x,_i:i}));
+if(F!=="all")a=a.filter(x=>cls2(x)===F);
+if(Q)a=a.filter(x=>JSON.stringify(x).toLowerCase().includes(Q));
+a.sort((x,y)=>String(x[SK]||"").localeCompare(String(y[SK]||""))*SD);
+const all=S.applications;
+const cls2=x=>x.date?"submitted":/progress/i.test(x.status)?"progress":"target";
 document.querySelector("#app").innerHTML=`<div class=stats>
-<div class=stat><div class=v>${a.filter(x=>x.date).length}</div><div class=l>Submitted</div></div>
-<div class=stat><div class=v>${a.length}</div><div class=l>Tracked</div></div>
-<div class=stat><div class=v>${a.filter(x=>!x.date).length}</div><div class=l>In queue</div></div></div>
-<table><tr><th>Company</th><th>Role</th><th>Location</th><th>Pay</th><th>Applied</th><th>Status</th><th>Next step</th><th></th></tr>
-${a.map((x,i)=>`<tr><td class=co>${esc(x.company)}</td><td>${esc(x.role)}</td><td class=muted>${esc(x.location)}</td><td class=muted>${esc(x.pay)}</td><td class=muted>${esc(x.date)||"—"}</td><td><span class="pill ${cls(x)}">${esc(x.status)}</span></td><td>${esc(x.next)}</td>
-<td><button onclick=edit(${i})>Edit</button> <button onclick=del(${i})>×</button></td></tr>`).join("")}</table>
+<div class=stat><div class=v>${all.filter(x=>x.date).length}</div><div class=l>Submitted</div></div>
+<div class=stat><div class=v>${all.length}</div><div class=l>Tracked</div></div>
+<div class=stat><div class=v>${all.filter(x=>!x.date).length}</div><div class=l>In queue</div></div></div>
+<div class=row>
+${["all","submitted","progress","target"].map(f=>`<button onclick="F='${f}';render()" style="${''}">${f}</button>`).join("")}
+<input placeholder="Search…" oninput="Q=this.value.toLowerCase();renderTableOnly()" id=q>
+</div>
+<table><tr>${[["company","Company"],["role","Role"],["location","Location"],["pay","Pay"],["date","Applied"],["status","Status"],["next","Next step"]].map(([k,l])=>`<th onclick="sortBy('${k}')" style="cursor:pointer">${l} ${SK===k?(SD>0?"↑":"↓"):""}</th>`).join("")}<th></th></tr>
+${a.map((x,i)=>`<tr><td class=co>${esc(x.company)}</td><td>${esc(x.role)}</td><td class=muted>${esc(x.location)}</td><td class=muted>${esc(x.pay)}</td><td class=muted>${esc(x.date)||"—"}</td><td><span class="pill ${cls2(x)}">${esc(x.status)}</span></td><td>${esc(x.next)}</td>
+<td><button onclick=edit(${x._i})>Edit</button> <button onclick=del(${x._i})>×</button></td></tr>`).join("")}</table>
 <div class=row><input id=c placeholder=Company><input id=r placeholder=Role><input id=l placeholder=Location><input id=p placeholder=Pay><input id=s placeholder=Status><input id=n placeholder="Next step"><button onclick=add()>Add</button></div>
-<p class=small>${a.filter(x=>x.date).length} submitted · ${a.length} tracked · jobs.rileyboughner.dev</p>`}
+<p class=small>${all.filter(x=>x.date).length} submitted · ${a.length} tracked · jobs.rileyboughner.dev</p>`}
+function sortBy(k){if(SK===k)SD*=-1;else{SK=k;SD=1}render()}
+function renderTableOnly(){const q=document.querySelector('#q');const v=q?q.value:'';render();const nq=document.querySelector('#q');if(nq){nq.value=v;nq.focus();nq.setSelectionRange(v.length,v.length)}}
 async function add(){const g=id=>document.querySelector("#"+id).value.trim();if(!g("c"))return alert("Company required");
 S=await api("/api/add",{company:g("c"),role:g("r"),location:g("l"),pay:g("p"),status:g("s"),next:g("n")});render()}
 async function del(i){if(confirm("Delete?")){S=await api("/api/delete",{index:i});render()}}
