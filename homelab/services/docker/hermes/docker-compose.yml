@@ -1,0 +1,20 @@
+services:
+  hermes:
+    image: nousresearch/hermes-agent:stable
+    container_name: hermes
+    restart: unless-stopped
+    command: gateway run
+    networks:
+      - proxy_net
+    ports:
+      - "8642:8642"
+    environment:
+      - HERMES_UID=1001
+      - HERMES_GID=982
+    volumes:
+      - /mnt/tank/services/hermes:/opt/data
+
+networks:
+  proxy_net:
+    external: true
+    name: proxy_net
