@@ -1,0 +1,14 @@
+services:
+  epg:
+    image: ghcr.io/iptv-org/epg:master
+    container_name: epg
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      MAX_CONNECTIONS: 5
+      DAYS: 7
+      RUN_AT_STARTUP: "true"
+      CRON_SCHEDULE: "0 0 * * *"
+    volumes:
+      - /mnt/tank/services/epg:/epg/public
