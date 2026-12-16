@@ -17,6 +17,7 @@ services:
       - HERMES_DASHBOARD=1
     volumes:
       - /mnt/tank/services/hermes:/opt/data
+      - /mnt/tank/files/Documents/Applications:/applications
 
 networks:
   proxy_net:
