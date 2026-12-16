@@ -15,6 +15,7 @@ services:
       - HERMES_UID=1001
       - HERMES_GID=982
       - HERMES_DASHBOARD=1
+      - HERMES_WRITE_SAFE_ROOT=/opt/data:/applications
     volumes:
       - /mnt/tank/services/hermes:/opt/data
       - /mnt/tank/files/Documents/Applications:/applications
