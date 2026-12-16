@@ -8,9 +8,13 @@ services:
       - proxy_net
     ports:
       - "8642:8642"
+      - "9119:9119"
+    env_file:
+      - .env
     environment:
       - HERMES_UID=1001
       - HERMES_GID=982
+      - HERMES_DASHBOARD=1
     volumes:
       - /mnt/tank/services/hermes:/opt/data
 
