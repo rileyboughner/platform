@@ -23,14 +23,27 @@ def auth():
 def h(pw,salt): return hashlib.sha256((salt+pw).encode()).hexdigest()
 SESSIONS=set()
 PAGE="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Job applications</title><style>
-body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:24px}
-h1{font-size:22px}table{border-collapse:collapse;width:100%;font-size:14px}
-td,th{border-bottom:1px solid #333;padding:8px;text-align:left;vertical-align:top}
-input,button{background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 8px}
-button{cursor:pointer}.row{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
-.small{color:#999;font-size:12px}</style></head><body>
-<h1>Job applications</h1><div id=app></div>
+<title>Job applications</title><style>body{font-family:ui-sans-serif,system-ui,sans-serif;background:#0a0a0a;color:#e8e8e8;margin:0;padding:40px 24px;max-width:1200px;margin-inline:auto}
+h1{font-size:26px;font-weight:650;letter-spacing:-.02em;margin:0 0 4px}
+.sub{color:#8a8a8a;font-size:13px;margin-bottom:24px}
+table{border-collapse:collapse;width:100%;font-size:14px;background:#121212;border:1px solid #232323;border-radius:12px;overflow:hidden}
+th{text-align:left;color:#8a8a8a;font-size:11px;text-transform:uppercase;letter-spacing:.08em;padding:12px 14px;border-bottom:1px solid #232323;background:#161616}
+td{padding:13px 14px;border-bottom:1px solid #1c1c1c;vertical-align:top}
+tr:last-child td{border-bottom:none}tbody tr:hover{background:#171717}
+.co{font-weight:650}.muted{color:#9a9a9a}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;border:1px solid #333;background:#1a1a1a;white-space:nowrap}
+.pill.submitted{border-color:#2e5e3a;color:#7fd79a;background:#12241a}
+.pill.target{border-color:#5e532e;color:#e3c878;background:#241f12}
+.pill.progress{border-color:#2e4a5e;color:#7fb8d7;background:#121e24}
+input,button{background:#161616;color:#e8e8e8;border:1px solid #2c2c2c;border-radius:8px;padding:8px 10px;font-size:13px}
+input:focus{outline:none;border-color:#555}
+button{cursor:pointer}button:hover{background:#1f1f1f}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}
+.small{color:#777;font-size:12px;margin-top:16px}
+.stats{display:flex;gap:12px;margin-bottom:24px;flex-wrap:wrap}
+.stat{background:#121212;border:1px solid #232323;border-radius:12px;padding:14px 20px}
+.stat .v{font-size:24px;font-weight:650}.stat .l{color:#8a8a8a;font-size:11px;text-transform:uppercase;letter-spacing:.08em}</style></head><body>
+<h1>Job applications</h1><div class=sub>Platform / DevSecOps · graduating May 2027</div><div id=app></div>
 <script>
 let S=null;
 async function api(p,b){const r=await fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
@@ -40,8 +53,13 @@ function auth(mode){document.querySelector("#app").innerHTML=`<p>${mode==="setup
 <input type=password id=pw> <button onclick=login("${mode}")>${mode==="setup"?"Create":"Log in"}</button>`}
 async function login(mode){try{await api(mode==="setup"?"/api/setup":"/api/login",{password:document.querySelector("#pw").value});load()}catch(e){alert(e.message)}}
 function render(){const a=S.applications;
-document.querySelector("#app").innerHTML=`<table><tr><th>Company</th><th>Role</th><th>Location</th><th>Pay</th><th>Applied</th><th>Status</th><th>Next step</th><th></th></tr>
-${a.map((x,i)=>`<tr><td><b>${esc(x.company)}</b></td><td>${esc(x.role)}</td><td>${esc(x.location)}</td><td>${esc(x.pay)}</td><td>${esc(x.date)}</td><td>${esc(x.status)}</td><td>${esc(x.next)}</td>
+const cls=x=>x.date?"submitted":/progress/i.test(x.status)?"progress":"target";
+document.querySelector("#app").innerHTML=`<div class=stats>
+<div class=stat><div class=v>${a.filter(x=>x.date).length}</div><div class=l>Submitted</div></div>
+<div class=stat><div class=v>${a.length}</div><div class=l>Tracked</div></div>
+<div class=stat><div class=v>${a.filter(x=>!x.date).length}</div><div class=l>In queue</div></div></div>
+<table><tr><th>Company</th><th>Role</th><th>Location</th><th>Pay</th><th>Applied</th><th>Status</th><th>Next step</th><th></th></tr>
+${a.map((x,i)=>`<tr><td class=co>${esc(x.company)}</td><td>${esc(x.role)}</td><td class=muted>${esc(x.location)}</td><td class=muted>${esc(x.pay)}</td><td class=muted>${esc(x.date)||"—"}</td><td><span class="pill ${cls(x)}">${esc(x.status)}</span></td><td>${esc(x.next)}</td>
 <td><button onclick=edit(${i})>Edit</button> <button onclick=del(${i})>×</button></td></tr>`).join("")}</table>
 <div class=row><input id=c placeholder=Company><input id=r placeholder=Role><input id=l placeholder=Location><input id=p placeholder=Pay><input id=s placeholder=Status><input id=n placeholder="Next step"><button onclick=add()>Add</button></div>
 <p class=small>${a.filter(x=>x.date).length} submitted · ${a.length} tracked · jobs.rileyboughner.dev</p>`}
