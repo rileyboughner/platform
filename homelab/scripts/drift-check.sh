@@ -32,6 +32,13 @@ finding() { echo "$1" >> "$FINDINGS_FILE"; }
 while IFS='|' read -r name image project config_files; do
   [ -n "$name" ] || continue
   if [ -z "$project" ]; then
+    # Ephemeral CI tool containers (docker run --rm) are not services.
+    case "$image" in
+      aquasec/trivy:*|koalaman/shellcheck:*) continue ;;
+    esac
+    case "$name" in
+      GITEA-ACTIONS-*) continue ;; # act_runner job container
+    esac
     finding "container '$name' ($image) has no compose label (not compose-defined)"
     continue
   fi
@@ -109,7 +116,7 @@ for scope in "" "--user"; do
   while IFS= read -r unit; do
     [ -n "$unit" ] || continue
     finding "failed unit (${scope:-system}): $unit"
-  done < <(systemctl $scope list-units --failed --no-legend --no-pager 2>/dev/null | awk '{print $1}')
+  done < <(systemctl $scope list-units --failed --no-legend --no-pager 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /\.(service|timer|target|socket|mount)$/) {print $i; break}}')
 done
 
 # Imperative system unit files: on NixOS everything in /etc/systemd/system
