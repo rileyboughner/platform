@@ -34,6 +34,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Trivy config scan (report-only)
         run: |
+          apt-get update -qq
+          apt-get install -y -qq curl ca-certificates >/dev/null
           curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
             | tar -xz -C /usr/local/bin trivy
           trivy --version

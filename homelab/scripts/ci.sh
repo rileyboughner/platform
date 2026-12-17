@@ -164,7 +164,7 @@ if [ "$TRIVY" = 1 ]; then
     scan_one() {
       local img="$1" json c h
       json="$(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-        -v trivy-cache:/root/.cache/trivy "$TRIVY_IMAGE" image \
+        -v "${TRIVY_CACHE:-trivy-cache}:/root/.cache/trivy" "$TRIVY_IMAGE" image \
         --scanners vuln --severity CRITICAL,HIGH --format json --quiet \
         --exit-code 0 "$img" 2>/dev/null)"
       if [ -z "$json" ]; then echo "$img -1 -1"; return; fi
@@ -172,17 +172,21 @@ if [ "$TRIVY" = 1 ]; then
       h="$(printf '%s' "$json" | jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="HIGH")] | length' 2>/dev/null)"
       echo "$img ${c:-0} ${h:-0}"
     }
-    export TRIVY_IMAGE; export -f scan_one
-    results="$(docker ps --format '{{.Image}}' | sort -u | \
-      xargs -P 4 -I{} bash -c 'scan_one "$@"' _ {} 2>/dev/null || true)"
-    # xargs subshells do not inherit the function; fall back to serial if empty.
-    if [ -z "$results" ]; then
-      results=""
-      for img in $(docker ps --format '{{.Image}}' | sort -u); do
-        results="$results
-$(scan_one "$img")"
-      done
-    fi
+    # 4 workers, each with its own trivy cache volume: sharing one cache
+    # volume makes parallel trivy runs fail on the cache lock.
+    mapfile -t image_list < <(docker ps --format '{{.Image}}' | sort -u)
+    results_file="$(mktemp)"
+    for w in 0 1 2 3; do
+      (
+        export TRIVY_CACHE="trivy-cache-$w"
+        for ((i=w; i<${#image_list[@]}; i+=4)); do
+          scan_one "${image_list[$i]}" >> "$results_file"
+        done
+      ) &
+    done
+    wait
+    results="$(sort "$results_file")"
+    rm -f "$results_file"
     total_c=0; total_h=0; scanned=0
     while read -r img c h; do
       [ -n "$img" ] || continue
