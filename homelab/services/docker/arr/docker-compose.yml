@@ -157,23 +157,3 @@ services:
       - ${SERVICE_DIRECTORY}/jellyseer:/app/config
     restart: unless-stopped
 
-  jellyfin:
-    image: jellyfin/jellyfin:latest
-    container_name: jellyfin
-    networks:
-      - arr_net
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=${TZ}
-    volumes:
-      - ${SERVICE_DIRECTORY}/jellyfin/config:/config
-      #- ${SERVICE_DIRECTORY}/jellyfin/cache:/cache
-      - ${MEDIA_DIRECTORY}:/media
-    ports:
-      - 8096:8096
-      - 8920:8920
-      - 7359:7359/udp
-      - 1900:1900/udp
-    restart: unless-stopped
-

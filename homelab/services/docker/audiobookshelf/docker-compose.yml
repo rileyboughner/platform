@@ -12,7 +12,7 @@ services:
       - ${SERVICE_DIRECTORY}/audiobookshelf/config:/config
       - ${SERVICE_DIRECTORY}/audiobookshelf/metadata:/metadata
     environment:
-      - TZ=America/NewYork
+      - TZ=America/New_York
     restart: unless-stopped
 
 networks:

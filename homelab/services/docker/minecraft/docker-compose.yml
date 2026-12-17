@@ -18,7 +18,7 @@ services:
       - TYPE=PAPER
       - VERSION=26.3
       - MEMORY=12G          # adjust to what the host can spare
-      - TZ=America/NewYork
+      - TZ=America/New_York
       - MOTD=oh so salty
       - DIFFICULTY=hard
       - MAX_PLAYERS=100
