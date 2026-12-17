@@ -1,14 +1,40 @@
-grafana:
-  enabled: true
-
-prometheus:
-  enabled: true
-
+# Extracted 2026-12-17 from live Helm release monitoring rev 5 (namespace monitoring).
+# Chart: kube-prometheus-stack 92.3.1 (appVersion v0.94.1), prometheus-community.
+# Secret values replaced with REDACTED - supply real values at install/upgrade
+# time, never commit them. Grafana admin password is chart-generated (not in values).
+# Supersedes the old stub values.yaml and scrape-configs.yaml fragment.
 alertmanager:
   enabled: true
-
-nodeExporter:
+grafana:
   enabled: true
-
+  envRenderSecret:
+    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: REDACTED
+  grafana.ini:
+    auth.generic_oauth:
+      allow_sign_up: true
+      api_url: https://auth.rileyboughner.dev/application/o/userinfo/
+      auth_url: https://auth.rileyboughner.dev/application/o/authorize/
+      auto_login: false
+      client_id: sgl4P6hKRqxwWYmKC0XDC8VUBAKtxPglT9rAx3XU
+      client_secret: REDACTED
+      enabled: true
+      name: Authentik
+      scopes: openid email profile
+      token_url: https://auth.rileyboughner.dev/application/o/token/
+      use_pkce: true
+    server:
+      root_url: https://grafana.rileyboughner.dev/
+  image:
+    tag: 13.2.8-distroless
 kubeStateMetrics:
   enabled: true
+nodeExporter:
+  enabled: true
+prometheus:
+  enabled: true
+  prometheusSpec:
+    additionalScrapeConfigs:
+    - job_name: cadvisor
+      static_configs:
+      - targets:
+        - 192.168.1.2:8081

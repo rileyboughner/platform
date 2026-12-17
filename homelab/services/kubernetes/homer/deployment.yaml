@@ -1,0 +1,67 @@
+# Extracted 2026-12-17 from live cluster (default namespace), status/defaults stripped.
+# NOTE: ingressClassName nginx has no controller in this cluster (only traefik);
+# the Ingress is inert as-is, homer is reached via NodePort 31123. Kept verbatim
+# from live state - fix or delete deliberately, not silently.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: homer
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: homer
+  template:
+    metadata:
+      labels:
+        app: homer
+    spec:
+      containers:
+      - name: homer
+        image: b4bz/homer
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+          protocol: TCP
+        volumeMounts:
+        - name: config
+          mountPath: /www/assets
+      volumes:
+      - name: config
+        persistentVolumeClaim:
+          claimName: homer-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: homer
+  namespace: default
+spec:
+  type: NodePort
+  selector:
+    app: homer
+  ports:
+  - port: 80
+    targetPort: 8080
+    nodePort: 31123
+    protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: homer
+  namespace: default
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: homer.homelab.local
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: homer
+            port:
+              number: 80
