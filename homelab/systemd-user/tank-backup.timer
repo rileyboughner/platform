@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily expanded tank backup (03:30, after the 03:00 NixOS system timer)
+
+[Timer]
+OnCalendar=03:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

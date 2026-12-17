@@ -1,0 +1,9 @@
+[Unit]
+Description=Expanded tank backup to /mnt/backup (Phase 1, supersedes 03:00 system timer scope)
+
+[Service]
+Type=oneshot
+ExecStart=/home/admin/.platform/homelab/scripts/tank-backup.sh
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=4h
