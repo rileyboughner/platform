@@ -33,8 +33,4 @@ nodeExporter:
 prometheus:
   enabled: true
   prometheusSpec:
-    additionalScrapeConfigs:
-    - job_name: cadvisor
-      static_configs:
-      - targets:
-        - 192.168.1.2:8081
+    # additionalScrapeConfigs removed 2026-12-17: cadvisor container removed (Phase 8)

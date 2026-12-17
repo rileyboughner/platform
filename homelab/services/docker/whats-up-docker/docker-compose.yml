@@ -1,14 +1,15 @@
 services:
   wud:
-    image: ghcr.io/getwud/wud:latest
+    image: ghcr.io/getwud/wud:9.10.1 # pinned 2026-12-17 (was latest)
     container_name: wud
+    mem_limit: 512m
     env_file:
       - .env
     restart: unless-stopped
     networks:
       - proxy_net
     ports:
-      - "3003:3000"
+      - "127.0.0.1:3003:3000"
     volumes:
       # Read-only socket: WUD can read container metadata to check for
       # updates but cannot recreate anything, so this is check-only by

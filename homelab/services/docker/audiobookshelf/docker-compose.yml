@@ -1,11 +1,18 @@
 services:
   audiobookshelf:
-    image: ghcr.io/advplyr/audiobookshelf:latest
+    image: ghcr.io/advplyr/audiobookshelf:2.39.0 # pinned 2026-12-17 (was latest)
     container_name: audiobookshelf
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/healthcheck >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     networks:
       - proxy_net
     ports:
-      - 13378:80
+      - 127.0.0.1:13378:80
     volumes:
       - ${MEDIA_DIRECTORY}/audiobooks:/audiobooks
       - ${MEDIA_DIRECTORY}/podcasts:/podcasts

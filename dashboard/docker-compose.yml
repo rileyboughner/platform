@@ -3,10 +3,18 @@ services:
     build:
       context: ..
       dockerfile: dashboard/Dockerfile
+    image: dashboard:20261217 # local build, date-tagged 2026-12-17; WUD cannot watch local builds
     container_name: dashboard
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request,urllib.error;\ntry: urllib.request.urlopen('http://localhost:8099/',timeout=4)\nexcept urllib.error.HTTPError: pass\" || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     restart: unless-stopped
     ports:
-      - "8099:8099"
+      - "127.0.0.1:8099:8099"
     environment:
       - HA_TOKEN=${HA_TOKEN:-}
       - HA_URL=${HA_URL:-http://homeassistant:8123}

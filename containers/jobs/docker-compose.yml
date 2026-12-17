@@ -1,7 +1,14 @@
 services:
   jobs:
-    image: python:3-alpine
+    image: python@sha256:a0f2e268f2ce8f3709611a90054ec6a8ae31f6251f5896b8648b9bb99835e30a # pinned 2026-12-17 (was 3-alpine, running 3.15.2; version tag digest differed)
     container_name: jobs
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8103/ >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     user: "1001:982"
     command: ["python", "/app/app.py"]
@@ -9,7 +16,7 @@ services:
       - JOBS_DATA=/data
       - JOBS_PORT=8103
     ports:
-      - "8103:8103"
+      - "127.0.0.1:8103:8103"
     volumes:
       - /home/admin/.platform/containers/jobs/app.py:/app/app.py:ro
       - /mnt/tank/services/jobs:/data

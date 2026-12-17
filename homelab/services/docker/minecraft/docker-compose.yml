@@ -1,7 +1,8 @@
 services:
   minecraft:
-    image: itzg/minecraft-server:latest
+    image: itzg/minecraft-server@sha256:54ba02c655b87cc8d60cdec2bf791f8b57bb8109774ee33aaf04eb5d46adab6f # pinned 2026-12-17 (was latest)
     container_name: minecraft
+    mem_limit: 14g # MEMORY=12G heap + overhead; definition only, asleep
     restart: unless-stopped
     stdin_open: true
     tty: true
@@ -29,8 +30,11 @@ services:
       - SIMULATION_DISTANCE=10
   mc-ondemand:
     build: ./ondemand
-    image: mc-ondemand:latest
+    image: mc-ondemand:20261217 # local build, date-tagged 2026-12-17; WUD cannot watch local builds
     container_name: mc-ondemand
+    mem_limit: 256m
+    # no healthcheck: any TCP probe on 25565 would wake the minecraft server
+    # port 25565 kept on 0.0.0.0: it is the Java entrypoint for LAN players (tunnel also uses it)
     restart: unless-stopped
     ports:
       - "25565:25565"

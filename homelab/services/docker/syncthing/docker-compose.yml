@@ -1,13 +1,14 @@
 services:
   syncthing:
-    image: syncthing/syncthing:latest
+    image: syncthing/syncthing@sha256:4d0281bdcb4ed9baf503d251d0544ddd856f49fce3f114056257ae172b7fb670 # pinned 2026-12-17 (was latest, running v2.1.6; Docker Hub 429 prevented tag verify)
     container_name: syncthing
+    mem_limit: 512m
     hostname: syncthing
     restart: unless-stopped
     networks:
       - proxy_net
     ports:
-      - 8384:8384       # Web UI
+      - 127.0.0.1:8384:8384 # Web UI localhost only; sync/discovery stay LAN
       - 22000:22000/tcp # Sync protocol
       - 22000:22000/udp # Sync protocol
       - 21027:21027/udp # Discovery

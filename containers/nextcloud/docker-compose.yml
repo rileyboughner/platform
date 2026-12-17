@@ -1,10 +1,17 @@
 services:
   nextcloud:
-    image: nextcloud:31-apache
+    image: nextcloud@sha256:07ec73cc816e58d6f45a162cd53ef886462c29271a23fc68d0124cec276e3767 # pinned 2026-12-17 (was 31-apache, running 31.0.14)
     container_name: nextcloud
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 4 http://localhost/status.php >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     restart: unless-stopped
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     volumes:
       - ${SERVICE_DIRECTORY}/nextcloud/nextcloud:/var/www/html
       - ${SERVICE_DIRECTORY}/nextcloud/data:/var/www/html/data
@@ -28,8 +35,9 @@ services:
       - proxy_net
       - nextcloud-net
   db:
-    image: postgres:16-alpine
+    image: postgres@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585 # pinned 2026-12-17 (was 16-alpine, running 16.16; version tag digest differed)
     container_name: nextcloud-db
+    mem_limit: 1g
     restart: unless-stopped
     volumes:
       - ${SERVICE_DIRECTORY}/nextcloud/db:/var/lib/postgresql/data
@@ -45,8 +53,15 @@ services:
     networks:
       - nextcloud-net
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine # pinned 2026-12-17 (was 7-alpine)
     container_name: nextcloud-redis
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
     networks:
       - nextcloud-net

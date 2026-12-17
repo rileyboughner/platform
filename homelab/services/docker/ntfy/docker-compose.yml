@@ -1,11 +1,18 @@
 services:
   ntfy:
-    image: binwiederhier/ntfy:latest
+    image: binwiederhier/ntfy:v2.38.3 # pinned 2026-12-17 (was latest)
     container_name: ntfy
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/v1/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     networks:
       - proxy_net
     ports:
-      - 8083:80
+      - 127.0.0.1:8083:80
     volumes:
       - ${SERVICE_DIRECTORY}/ntfy/data:/var/lib/ntfy
       - ${SERVICE_DIRECTORY}/ntfy/config:/etc/ntfy:ro
