@@ -1,0 +1,115 @@
+# Alerting overlay for kube-prometheus-stack (Item 1, 2026-12-17).
+# Apply on top of the live values (which carry secrets, uncommitted):
+#   KUBECONFIG=/etc/rancher/k3s/k3s.yaml helm3 upgrade monitoring \
+#     prometheus-community/kube-prometheus-stack -n monitoring \
+#     --version 92.3.1 -f <live-values.yaml> -f values-alerting.yaml
+# (helm needs KUBECONFIG set explicitly on this host; without it both
+# helm v3 and v4 fail with "the server could not find the requested
+# resource" even though kubectl works.)
+#
+# Prerequisite secret (ntfy publisher token for user `alertmanager`,
+# write-only on topic server-alerts; token file lives on the server at
+# ~/.config/server-alerts/ntfy-alertmanager.token, mode 600):
+#   kubectl -n monitoring create secret generic ntfy-alertmanager-token \
+#     --from-file=token=$HOME/.config/server-alerts/ntfy-alertmanager.token
+#
+# Webhook target is the public ntfy URL: the ntfy container port is
+# bound to 127.0.0.1 only, so pods cannot reach it directly, and phone
+# delivery needs the Cloudflare tunnel anyway. ntfy >= 2.11 renders
+# Alertmanager payloads natively via ?template=alertmanager.
+# Custom rules live in prometheusrule-server-alerts.yaml (kubectl apply).
+
+# k3s embeds scheduler/controller-manager/proxy: no scrape endpoints
+# exist, so their ServiceMonitors/rules are permanent false positives
+# (KubeSchedulerDown/KubeControllerManagerDown/KubeProxyDown).
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+alertmanager:
+  alertmanagerSpec:
+    secrets:
+      - ntfy-alertmanager-token
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: ntfy-info
+      group_by: [alertname, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        # Watchdog is a heartbeat, not a page: drop it.
+        - receiver: "null"
+          matchers:
+            - alertname="Watchdog"
+        - receiver: ntfy-critical
+          matchers:
+            - severity="critical"
+        - receiver: ntfy-warning
+          matchers:
+            - severity="warning"
+    inhibit_rules:
+      - source_matchers:
+          - severity="critical"
+        target_matchers:
+          - severity=~"warning|info"
+        equal: [namespace, alertname]
+      - source_matchers:
+          - severity="warning"
+        target_matchers:
+          - severity="info"
+        equal: [namespace, alertname]
+      - source_matchers:
+          - alertname="InfoInhibitor"
+        target_matchers:
+          - severity="info"
+        equal: [namespace]
+      - target_matchers:
+          - alertname="InfoInhibitor"
+    receivers:
+      - name: "null"
+      - name: ntfy-critical
+        webhook_configs:
+          - url: "https://ntfy.rileyboughner.dev/server-alerts?template=alertmanager&priority=5&tags=rotating_light"
+            send_resolved: true
+            http_config:
+              bearer_token_file: /etc/alertmanager/secrets/ntfy-alertmanager-token/token
+      - name: ntfy-warning
+        webhook_configs:
+          - url: "https://ntfy.rileyboughner.dev/server-alerts?template=alertmanager&priority=4&tags=warning"
+            send_resolved: true
+            http_config:
+              bearer_token_file: /etc/alertmanager/secrets/ntfy-alertmanager-token/token
+      - name: ntfy-info
+        webhook_configs:
+          - url: "https://ntfy.rileyboughner.dev/server-alerts?template=alertmanager&priority=3"
+            send_resolved: true
+            http_config:
+              bearer_token_file: /etc/alertmanager/secrets/ntfy-alertmanager-token/token
+    templates:
+      - /etc/alertmanager/config/*.tmpl
+
+# Textfile collector for host-side metrics written by
+# homelab/scripts/server-alerts-exporter.sh (docker containers, backup
+# freshness, btrfs errors/scrub, cloudflared). extraArgs replaces the
+# chart list wholesale, so the chart's filesystem excludes are repeated.
+prometheus-node-exporter:
+  extraArgs:
+    - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/containerd/.+|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
+    - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|erofs)$
+    - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+  extraHostVolumeMounts:
+    - name: textfile-collector
+      hostPath: /home/admin/.local/state/server-alerts/textfile
+      mountPath: /var/lib/node_exporter/textfile_collector
+      readOnly: true
+      type: DirectoryOrCreate
+
+# Note: the stale cadvisor additionalScrapeConfigs job (container removed
+# 2026-12-17) was dropped from the live values at rev 7; an empty list in
+# an overlay does not override in Helm, so it cannot be removed from here.

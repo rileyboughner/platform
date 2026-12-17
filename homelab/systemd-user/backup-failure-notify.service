@@ -1,0 +1,6 @@
+[Unit]
+Description=Publish ntfy alert when tank-backup (user unit) fails
+
+[Service]
+Type=oneshot
+ExecStart=/home/admin/.platform/homelab/scripts/ntfy-notify.sh 5 "tank-backup FAILED" "tank-backup.service (user unit) failed on server. Check: systemctl --user status tank-backup.service" rotating_light

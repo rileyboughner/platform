@@ -1,0 +1,6 @@
+[Unit]
+Description=External dead-man heartbeat pings (no-op until URLs configured)
+
+[Service]
+Type=oneshot
+ExecStart=/home/admin/.platform/homelab/scripts/heartbeat.sh

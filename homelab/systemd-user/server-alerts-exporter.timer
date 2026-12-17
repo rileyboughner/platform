@@ -1,0 +1,10 @@
+[Unit]
+Description=Run server-alerts exporter every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=server-alerts-exporter.service
+
+[Install]
+WantedBy=timers.target

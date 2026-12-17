@@ -36,6 +36,17 @@ FAILURES=()
 log() { echo "[tank-backup $(date '+%F %T')] $*"; }
 fail() { log "FAIL: $*"; FAILURES+=("$*"); }
 
+# Alerting glue (Item 1, 2026-12-17): success markers feed the
+# backup-staleness alert (server-alerts-exporter.sh reads the newest of
+# /mnt/backup/.last-success and ~/.local/state/tank-backup/last-success);
+# failures page via ntfy. Backup scope unchanged.
+notify_failure() {
+  /home/admin/.platform/homelab/scripts/ntfy-notify.sh 5 \
+    "tank-backup FAILED" \
+    "tank-backup failed on server: $1. Check: systemctl status tank-backup.service" \
+    rotating_light || true
+}
+
 # ---------------------------------------------------------------- dumps ----
 # Stage consistent pg_dumps. On failure the staging file is removed so the
 # previous backup dump stays untouched (dumps rsync has no --delete).
@@ -190,6 +201,7 @@ run_as_root() {
     log "completed with failures: ${FAILURES[*]}"
     exit 1
   fi
+  touch "$DEST/.last-success" 2>/dev/null || true
   log "completed OK; /mnt/backup now $(du -sh "$DEST" 2>/dev/null | cut -f1) total"
 }
 
@@ -208,7 +220,9 @@ if [[ $EUID -eq 0 ]]; then
   trap 'rm -rf "$STAGING"' EXIT
   make_dumps
   run_as_root
-  exit $?
+  rc=$?
+  if [[ $rc -ne 0 ]]; then notify_failure "root run rc=$rc"; fi
+  exit $rc
 fi
 
 # Non-root (user timer / manual run).
@@ -262,6 +276,8 @@ rc=$?
 if [[ $rc -ne 0 ]]; then fail "container rsync phase rc=$rc"; fi
 if [[ ${#FAILURES[@]} -gt 0 ]]; then
   log "completed with failures: ${FAILURES[*]}"
+  notify_failure "${FAILURES[*]}"
   exit 1
 fi
+touch "$STATE_DIR/last-success" 2>/dev/null || true
 log "completed OK"

@@ -69,3 +69,20 @@ State that is NOT in these definitions: authentik's postgres data
 (local-path PVC), Grafana/Prometheus data, homer config assets
 (local-path PVC), jellyfin config (`/mnt/tank/config/jellyfin`).
 Back those up separately; the manifests alone don't recreate the data.
+
+## Alerting (2026-12-17, audit Item 1)
+
+Monitoring is at Helm rev 7. Alertmanager routes to ntfy topic
+`server-alerts` (critical p5 / warning p4 / info p3, Watchdog dropped,
+repeat 4h); k3s-embedded scheduler/controller-manager/proxy monitoring
+is disabled (was 3 permanent false positives); the stale cadvisor
+scrape job was dropped from the live values. Definitions:
+`monitoring/values-alerting.yaml` (overlay on the live values) +
+`monitoring/prometheusrule-server-alerts.yaml` (disk/backup/btrfs/
+docker/cloudflared rules; host metrics via node-exporter textfile
+collector fed by `homelab/scripts/server-alerts-exporter.sh`).
+
+Helm on this host needs `KUBECONFIG=/etc/rancher/k3s/k3s.yaml` set
+explicitly — without it helm v3 and v4 both fail with "the server
+could not find the requested resource" while kubectl works. A pinned
+helm v3.19.0 binary is at `~/bin/helm3` (checksum-verified download).

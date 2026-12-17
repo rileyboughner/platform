@@ -73,3 +73,25 @@ Priorities: `min`, `low`, `default`, `high`, `max`. Tags (emoji) via `-H "Tags: 
 - Minecraft server starts/stops, Gitea push, disk space warnings
 
 Each one is just a curl POST like the example above from a script or timer.
+
+## Update 2026-12-17 — notification loop closed (audit Item 1)
+
+Topic `server-alerts` is now the live alert topic. Publishers (both
+write-only on `server-alerts`, token auth, random discarded passwords):
+
+- `alertmanager` — Alertmanager webhook (`?template=alertmanager`,
+  priority 5 critical / 4 warning / 3 info). Token in k8s secret
+  `ntfy-alertmanager-token` (monitoring ns) + server file
+  `~/.config/server-alerts/ntfy-alertmanager.token` (600).
+- `server-scripts` — host scripts via `homelab/scripts/ntfy-notify.sh`
+  (tank-backup failure, OnFailure unit). Token in
+  `~/.config/server-alerts/ntfy.env` (600).
+
+Riley subscribes as existing admin user `rileyboughner` to
+`https://ntfy.rileyboughner.dev/server-alerts` in the ntfy app
+(password in `.env` next to the compose file). Server-side delivery is
+verified; phone subscription is Riley's step.
+
+Rules/exporter/heartbeat: `homelab/services/kubernetes/monitoring/
+values-alerting.yaml` + `prometheusrule-server-alerts.yaml`,
+`homelab/scripts/server-alerts-exporter.sh`, `homelab/scripts/heartbeat.sh`.

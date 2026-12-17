@@ -1,0 +1,120 @@
+# Custom alert rules for the homelab (Item 1, 2026-12-17).
+# Apply: kubectl apply -f prometheusrule-server-alerts.yaml
+# The release=monitoring label is what Prometheus's ruleSelector picks up.
+# Host metrics (docker/backup/btrfs/cloudflared) come from
+# homelab/scripts/server-alerts-exporter.sh via the node-exporter
+# textfile collector (see values-alerting.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: server-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: server-alerts-disk
+      rules:
+        - alert: DiskUsageWarning
+          expr: |
+            100 * (1 - node_filesystem_avail_bytes{mountpoint=~"/|/mnt/tank|/mnt/backup"}
+                         / node_filesystem_size_bytes{mountpoint=~"/|/mnt/tank|/mnt/backup"}) > 85
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Disk {{ $labels.mountpoint }} is {{ $value | printf \"%.1f\" }}% full"
+            description: "Filesystem {{ $labels.mountpoint }} ({{ $labels.device }}) on server is over 85% full."
+        - alert: DiskUsageCritical
+          expr: |
+            100 * (1 - node_filesystem_avail_bytes{mountpoint=~"/|/mnt/tank|/mnt/backup"}
+                         / node_filesystem_size_bytes{mountpoint=~"/|/mnt/tank|/mnt/backup"}) > 92
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Disk {{ $labels.mountpoint }} is {{ $value | printf \"%.1f\" }}% full"
+            description: "Filesystem {{ $labels.mountpoint }} ({{ $labels.device }}) on server is over 92% full."
+    - name: server-alerts-backup
+      rules:
+        - alert: BackupStale
+          expr: time() - tank_backup_last_success_timestamp_seconds > 26 * 3600
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: "tank-backup has not succeeded in over 26h"
+            description: "Last successful tank-backup was {{ $value | humanizeDuration }} ago. Check systemctl status tank-backup.service and the user timer."
+        - alert: BackupMetricAbsent
+          expr: absent(tank_backup_last_success_timestamp_seconds)
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No backup freshness metric"
+            description: "tank_backup_last_success_timestamp_seconds is missing; the exporter or its textfile is broken, so backup staleness cannot be checked."
+    - name: server-alerts-storage
+      rules:
+        - alert: BtrfsDeviceErrors
+          expr: btrfs_device_errors_total > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "btrfs device errors on {{ $labels.mountpoint }}"
+            description: "{{ $labels.mountpoint }} reports {{ $value }} cumulative btrfs device errors (write/read/flush/corruption/generation). Run: btrfs device stats {{ $labels.mountpoint }}"
+        - alert: BtrfsScrubStale
+          # Only fires once a scrub has completed at least once and the
+          # exporter can read its finish time; no scrub has ever run yet
+          # (scrub timer is audit item 3), so this stays quiet until then.
+          expr: time() - btrfs_scrub_last_finish_timestamp_seconds > 35 * 24 * 3600
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "btrfs scrub on {{ $labels.mountpoint }} is over 35 days old"
+            description: "Last completed scrub of {{ $labels.mountpoint }} was {{ $value | humanizeDuration }} ago."
+    - name: server-alerts-docker
+      rules:
+        - alert: DockerContainerUnhealthy
+          expr: docker_containers_unhealthy > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} docker container(s) unhealthy"
+            description: "docker ps shows unhealthy containers on server. Check: docker ps --filter health=unhealthy"
+        - alert: DockerExpectedContainerDown
+          expr: docker_expected_containers_down > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} expected docker container(s) not running"
+            description: "Containers listed in ~/.config/server-alerts/expected-containers.txt are not running. Check: docker ps -a"
+        - alert: CloudflaredDown
+          expr: cloudflared_container_up == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "cloudflared container is not running"
+            description: "The Cloudflare tunnel container is down; all *.rileyboughner.dev services are unreachable from outside."
+        - alert: TunnelPublicHealthFailing
+          expr: tunnel_public_health_up == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Public ntfy health check failing"
+            description: "https://ntfy.rileyboughner.dev/v1/health is not returning healthy from the server; the tunnel or ntfy itself may be broken."
+    - name: server-alerts-exporter
+      rules:
+        - alert: ServerAlertsTextfileStale
+          expr: time() - node_textfile_mtime_seconds{file=~".*server_alerts.*"} > 900
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "server-alerts exporter textfile is stale"
+            description: "server_alerts.prom has not been rewritten in over 15 minutes; docker/backup/btrfs alerting is blind. Check systemctl --user status server-alerts-exporter.timer"
