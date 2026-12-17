@@ -172,7 +172,7 @@ done < <(docker network ls --format '{{.Name}}')
 # --- Gitea Actions recent failures -------------------------------------------------
 # action_run.status: 1=success, 2=failure (observed); count failures in last 24h.
 fails="$(docker exec -u git gitea sqlite3 -readonly /data/gitea/gitea.db \
-  "SELECT count(*) FROM action_run WHERE status=2 AND updated_unix > strftime('%s','now','-1 day');" 2>/dev/null)"
+  "SELECT count(*) FROM action_run WHERE status=2 AND updated > strftime('%s','now','-1 day');" 2>/dev/null)"
 if [ -n "${fails:-}" ] && [ "$fails" -gt 0 ] 2>/dev/null; then
   finding "Gitea Actions: $fails failed run(s) in last 24h"
 fi
