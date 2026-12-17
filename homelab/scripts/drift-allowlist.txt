@@ -1,0 +1,5 @@
+# drift-allowlist.txt — substring|reason. Matching findings are logged as
+# allowlisted instead of reported as drift. Keep reasons honest and dated.
+user service running outside allowlist: dbus-broker.service|systemd user bus, always running
+user service running outside allowlist: claude-remote-control.service|intentional imperative user unit (Claude Code remote control), not nix-declared
+user service running outside allowlist: t3code.service|intentional imperative user unit (T3 Code, installed 2026-12-16), unit symlinked from platform

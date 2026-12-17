@@ -1,0 +1,8 @@
+[Unit]
+Description=CI-lite: compose validation, shellcheck, flake check/eval/build (audit item 4)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/admin/.platform/homelab/scripts/ci.sh --host --notify-on-fail
+TimeoutStartSec=30min

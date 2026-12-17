@@ -1,0 +1,40 @@
+services:
+  gitea-runner:
+    # Self-hosted Gitea Actions runner (audit item 4, 2026-12-17).
+    # SECURITY: mounts docker.sock rw — any workflow that runs here can
+    # control the host Docker daemon. Only Riley's own repos have push
+    # access to this Gitea; do not enable Actions for untrusted repos.
+    image: gitea/act_runner:0.6.1 # pinned 2026-12-17
+    container_name: gitea-runner
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /data/.runner"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    environment:
+      - GITEA_INSTANCE_URL=http://gitea:3000
+      # Registration token lives in .env (gitignored, 600) only until first
+      # registration; after that /data/.runner holds the runner credentials
+      # and the token in .env is blanked. Regenerate with:
+      #   docker exec -u git gitea gitea --config /data/gitea/conf/app.ini \
+      #     actions generate-runner-token
+      - GITEA_RUNNER_REGISTRATION_TOKEN=${GITEA_RUNNER_REGISTRATION_TOKEN:-}
+      - GITEA_RUNNER_NAME=server-runner
+      - GITEA_RUNNER_LABELS=linux/amd64:docker://node:22-bookworm-slim
+      - CONFIG_FILE=/config.yaml
+      - TZ=America/New_York
+    volumes:
+      - ${SERVICE_DIRECTORY}/gitea-runner:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Job containers join gitea_default so checkout can reach gitea:3000.
+      - ./config.yaml:/config.yaml:ro
+    networks:
+      - gitea_default
+
+networks:
+  gitea_default:
+    external: true
+    name: gitea_default

@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily drift check (06:30)
+
+[Timer]
+OnCalendar=06:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,40 @@
+name: CI lite
+
+# Platform repo CI (audit item 4, 2026-12-17). Runs on the self-hosted
+# act_runner (homelab/services/docker/gitea-runner). Same checks as the
+# host ci-lite timer, minus host-only parts (dotfiles flake, projects
+# compose, running-image trivy) which need the host nix store / docker.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 12 * * 1" # Mondays 12:00 UTC (07:00 EST)
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: linux/amd64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck + docker compose (pinned)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq shellcheck curl ca-certificates >/dev/null
+          curl -fsSL https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64 \
+            -o /usr/local/bin/docker-compose
+          chmod +x /usr/local/bin/docker-compose
+          docker-compose version
+          shellcheck --version | head -2
+      - name: Compose validation + shellcheck
+        run: bash homelab/scripts/ci.sh
+
+  trivy-config:
+    runs-on: linux/amd64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy config scan (report-only)
+        run: |
+          curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+            | tar -xz -C /usr/local/bin trivy
+          trivy --version
+          trivy config --severity CRITICAL,HIGH --exit-code 0 .

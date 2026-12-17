@@ -1,0 +1,8 @@
+[Unit]
+Description=Drift detection: containers/units/git vs repo definitions (audit item 4)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/admin/.platform/homelab/scripts/drift-check.sh
+TimeoutStartSec=10min
