@@ -68,7 +68,6 @@ ${a.map((x,i)=>`<tr><td class=co>${esc(x.company)}</td><td>${esc(x.role)}</td><t
 <p class=small>${all.filter(x=>x.date).length} submitted · ${a.length} tracked · jobs.rileyboughner.dev</p>`}
 function sortBy(k){if(SK===k)SD*=-1;else{SK=k;SD=1}render()}
 function renderTableOnly(){const q=document.querySelector('#q');const v=q?q.value:'';render();const nq=document.querySelector('#q');if(nq){nq.value=v;nq.focus();nq.setSelectionRange(v.length,v.length)}}
-S=await api("/api/update",{index:i,status,next,date:dt});render()}
 load();
 </script></body></html>"""
 class H(BaseHTTPRequestHandler):
