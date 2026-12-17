@@ -48,16 +48,13 @@ button{cursor:pointer}button:hover{background:#1f1f1f}
 let S=null,F='all',Q='',SK='date',SD=-1;
 async function api(p,b){const r=await fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
-async function load(){try{S=await api("/api/state");render()}catch(e){auth(e.message)}}
-function auth(mode){document.querySelector("#app").innerHTML=`<p>${mode==="setup"?"First visit: create the password.":"Enter password."}</p>
-<input type=password id=pw> <button onclick=login("${mode}")>${mode==="setup"?"Create":"Log in"}</button>`}
-async function login(mode){try{await api(mode==="setup"?"/api/setup":"/api/login",{password:document.querySelector("#pw").value});load()}catch(e){alert(e.message)}}
+async function load(){S=await api("/api/state");render()}
+const cls2=x=>x.date?"submitted":/progress/i.test(x.status)?"progress":"target";
 function render(){let a=S.applications.map((x,i)=>({...x,_i:i}));
 if(F!=="all")a=a.filter(x=>cls2(x)===F);
 if(Q)a=a.filter(x=>JSON.stringify(x).toLowerCase().includes(Q));
 a.sort((x,y)=>String(x[SK]||"").localeCompare(String(y[SK]||""))*SD);
 const all=S.applications;
-const cls2=x=>x.date?"submitted":/progress/i.test(x.status)?"progress":"target";
 document.querySelector("#app").innerHTML=`<div class=stats>
 <div class=stat><div class=v>${all.filter(x=>x.date).length}</div><div class=l>Submitted</div></div>
 <div class=stat><div class=v>${all.length}</div><div class=l>Tracked</div></div>
@@ -66,18 +63,11 @@ document.querySelector("#app").innerHTML=`<div class=stats>
 ${["all","submitted","progress","target"].map(f=>`<button onclick="F='${f}';render()" style="${''}">${f}</button>`).join("")}
 <input placeholder="Search…" oninput="Q=this.value.toLowerCase();renderTableOnly()" id=q>
 </div>
-<table><tr>${[["company","Company"],["role","Role"],["location","Location"],["pay","Pay"],["date","Applied"],["status","Status"],["next","Next step"]].map(([k,l])=>`<th onclick="sortBy('${k}')" style="cursor:pointer">${l} ${SK===k?(SD>0?"↑":"↓"):""}</th>`).join("")}<th></th></tr>
-${a.map((x,i)=>`<tr><td class=co>${esc(x.company)}</td><td>${esc(x.role)}</td><td class=muted>${esc(x.location)}</td><td class=muted>${esc(x.pay)}</td><td class=muted>${esc(x.date)||"—"}</td><td><span class="pill ${cls2(x)}">${esc(x.status)}</span></td><td>${esc(x.next)}</td>
-<td><button onclick=edit(${x._i})>Edit</button> <button onclick=del(${x._i})>×</button></td></tr>`).join("")}</table>
-<div class=row><input id=c placeholder=Company><input id=r placeholder=Role><input id=l placeholder=Location><input id=p placeholder=Pay><input id=s placeholder=Status><input id=n placeholder="Next step"><button onclick=add()>Add</button></div>
+<table><tr>${[["company","Company"],["role","Role"],["location","Location"],["pay","Pay"],["date","Applied"],["status","Status"],["next","Next step"]].map(([k,l])=>`<th onclick="sortBy('${k}')" style="cursor:pointer">${l} ${SK===k?(SD>0?"↑":"↓"):""}</th>`).join("")}</tr>
+${a.map((x,i)=>`<tr><td class=co>${esc(x.company)}</td><td>${esc(x.role)}</td><td class=muted>${esc(x.location)}</td><td class=muted>${esc(x.pay)}</td><td class=muted>${esc(x.date)||"—"}</td><td><span class="pill ${cls2(x)}">${esc(x.status)}</span></td><td>${esc(x.next)}</td></tr>`).join("")}</table>
 <p class=small>${all.filter(x=>x.date).length} submitted · ${a.length} tracked · jobs.rileyboughner.dev</p>`}
 function sortBy(k){if(SK===k)SD*=-1;else{SK=k;SD=1}render()}
 function renderTableOnly(){const q=document.querySelector('#q');const v=q?q.value:'';render();const nq=document.querySelector('#q');if(nq){nq.value=v;nq.focus();nq.setSelectionRange(v.length,v.length)}}
-async function add(){const g=id=>document.querySelector("#"+id).value.trim();if(!g("c"))return alert("Company required");
-S=await api("/api/add",{company:g("c"),role:g("r"),location:g("l"),pay:g("p"),status:g("s"),next:g("n")});render()}
-async function del(i){if(confirm("Delete?")){S=await api("/api/delete",{index:i});render()}}
-async function edit(i){const x=S.applications[i];const status=prompt("Status:",x.status);if(status===null)return;
-const next=prompt("Next step:",x.next);if(next===null)return;const dt=prompt("Applied date (YYYY-MM-DD, blank if not):",x.date);if(dt===null)return;
 S=await api("/api/update",{index:i,status,next,date:dt});render()}
 load();
 </script></body></html>"""
@@ -93,37 +83,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_POST(self):
         n=int(self.headers.get("Content-Length") or 0); data=json.loads(self.rfile.read(n) or b"{}")
-        a=auth(); cookie=self.headers.get("Cookie") or ""
-        tok=cookie.split("session=")[-1].split(";")[0] if "session=" in cookie else ""
-        if self.path=="/api/setup":
-            if a: return self.sendj({"error":"already set up"},400)
-            pw=str(data.get("password") or "")
-            if len(pw)<4: return self.sendj({"error":"too short"},400)
-            salt=secrets.token_hex(8); json.dump({"salt":salt,"hash":h(pw,salt)},open(AUTH,"w"))
-            t=secrets.token_hex(16); SESSIONS.add(t)
-            return self.sendj({"ok":True},cookie=f"session={t}; Path=/; HttpOnly; Max-Age=2592000")
-        if self.path=="/api/login":
-            if not a: return self.sendj({"error":"setup"},401)
-            if h(str(data.get("password") or ""),a["salt"])!=a["hash"]: return self.sendj({"error":"wrong password"},401)
-            t=secrets.token_hex(16); SESSIONS.add(t)
-            return self.sendj({"ok":True},cookie=f"session={t}; Path=/; HttpOnly; Max-Age=2592000")
-        if not a: return self.sendj({"error":"setup"},401)
-        if tok not in SESSIONS: return self.sendj({"error":"login"},401)
         st=load()
         if self.path=="/api/state": pass
-        elif self.path=="/api/add":
-            st["applications"].append({k:str(data.get(k) or "")[:200] for k in
-                ("company","role","location","pay","status","next")} | {"date":""})
-            save(st)
-        elif self.path=="/api/delete":
-            i=data.get("index")
-            if isinstance(i,int) and 0<=i<len(st["applications"]): st["applications"].pop(i); save(st)
-        elif self.path=="/api/update":
-            i=data.get("index")
-            if isinstance(i,int) and 0<=i<len(st["applications"]):
-                for k in ("status","next","date"):
-                    if k in data: st["applications"][i][k]=str(data[k])[:200]
-                save(st)
         else: return self.sendj({"error":"unknown"},404)
         return self.sendj(st)
 os.makedirs(DATA,exist_ok=True); load()
