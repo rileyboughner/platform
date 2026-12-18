@@ -8,6 +8,7 @@ sources are fetched server-side. Sections whose source is unreachable or
 unconfigured report available=false with a reason -- never invented data.
 """
 import base64
+import calendar as _calendar
 import http.client
 import json
 import os
@@ -508,6 +509,155 @@ def get_tasks():
     return cached("tasks", 120, fetch)
 
 
+# ------------------------------------------------------- recurring tasks
+# Nextcloud Tasks (0.18+) completes a recurring task by advancing the
+# master VTODO's DUE (anchored on DUE, else DTSTART) to the next
+# occurrence; STATUS:COMPLETED on the master would end the series.
+# We do the same. Overdue tasks advance to the first occurrence after
+# today, so they are not reborn still overdue. COUNT is decremented by
+# the occurrences passed over; UNTIL / final COUNT occurrence completes
+# the task for real. Undo restores the exact pre-completion ICS from an
+# in-memory snapshot (toast window is seconds; restart loses it, then
+# reopen falls back to the plain status flip).
+_undo_snapshots = {}
+_WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+
+
+def _parse_rrule(raw):
+    rule = {}
+    for part in raw.split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            rule[k.strip().upper()] = v.strip().upper()
+    return rule
+
+
+def _parse_ical_dt(raw):
+    """(datetime, is_date). Naive local for floating/TZID, aware for Z."""
+    raw = raw.strip()
+    if re.fullmatch(r"\d{8}", raw):
+        return datetime.strptime(raw, "%Y%m%d"), True
+    if raw.endswith("Z"):
+        return (datetime.strptime(raw[:-1], "%Y%m%dT%H%M%S")
+                .replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ)
+                .replace(tzinfo=None)), False
+    return datetime.strptime(raw[:15], "%Y%m%dT%H%M%S"), False
+
+
+def _fmt_ical_dt(dt, is_date, was_utc):
+    if is_date:
+        return dt.strftime("%Y%m%d")
+    if was_utc:
+        return dt.replace(tzinfo=LOCAL_TZ).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return dt.strftime("%Y%m%dT%H%M%S")
+
+
+def _rrule_matches(day, anchor, rule):
+    """Does date `day` match RRULE anchored at occurrence `anchor`?"""
+    freq = rule.get("FREQ", "")
+    interval = max(1, int(rule.get("INTERVAL", "1") or 1))
+    if "BYMONTH" in rule:
+        if day.month not in [int(x) for x in rule["BYMONTH"].split(",")]:
+            return False
+    if freq == "DAILY":
+        if (day - anchor).days % interval:
+            return False
+    elif freq == "WEEKLY":
+        weeks = ((day - timedelta(days=day.weekday()))
+                 - (anchor - timedelta(days=anchor.weekday()))).days // 7
+        if weeks % interval:
+            return False
+    elif freq == "MONTHLY":
+        if ((day.year - anchor.year) * 12 + day.month - anchor.month) % interval:
+            return False
+    elif freq == "YEARLY":
+        if (day.year - anchor.year) % interval:
+            return False
+    else:
+        raise ValueError(f"unsupported RRULE FREQ={freq}")
+    if "BYMONTHDAY" in rule:
+        mdays = []
+        last = _calendar.monthrange(day.year, day.month)[1]
+        for x in rule["BYMONTHDAY"].split(","):
+            n = int(x)
+            mdays.append(last + 1 + n if n < 0 else n)
+        if day.day not in mdays:
+            return False
+    if "BYDAY" in rule:
+        ok = False
+        for tok in rule["BYDAY"].split(","):
+            m = re.fullmatch(r"([+-]?\d+)?([A-Z]{2})", tok)
+            if not m or day.weekday() != _WEEKDAYS[m.group(2)]:
+                continue
+            if not m.group(1):
+                ok = True
+                break
+            n = int(m.group(1))
+            if freq in ("MONTHLY", "YEARLY"):
+                nth = (day.day - 1) // 7 + 1
+                last = _calendar.monthrange(day.year, day.month)[1]
+                nth_from_end = -((last - day.day) // 7 + 1)
+                if n in (nth, nth_from_end):
+                    ok = True
+                    break
+            else:
+                ok = True
+                break
+        if not ok:
+            return False
+    elif freq == "WEEKLY" and day.weekday() != anchor.weekday():
+        return False
+    elif freq == "MONTHLY" and "BYMONTHDAY" not in rule and day.day != anchor.day:
+        return False
+    elif freq == "YEARLY" and "BYMONTHDAY" not in rule and "BYDAY" not in rule:
+        if (day.month, day.day) != (anchor.month, anchor.day):
+            return False
+    return True
+
+
+def _next_occurrence(anchor, rule, exdates):
+    """(next_dt or None if series ended, occurrences_passed).
+
+    First occurrence after max(anchor, now); passed counts the current
+    occurrence plus any skipped (overdue / EXDATE) ones before it.
+    """
+    if "BYSETPOS" in rule or "BYYEARDAY" in rule or "BYWEEKNO" in rule:
+        raise ValueError("unsupported RRULE parts")
+    now = datetime.now(LOCAL_TZ).replace(tzinfo=None)
+    threshold = max(anchor, now)
+    count = int(rule["COUNT"]) if "COUNT" in rule else None
+    until = None
+    if "UNTIL" in rule:
+        until, until_is_date = _parse_ical_dt(rule["UNTIL"])
+        if until_is_date:
+            until = until.replace(hour=23, minute=59, second=59)
+    passed = 0
+    day = anchor.date()
+    # count the current occurrence if it matches (it should by construction)
+    for offset in range(0, 366 * 6):
+        d = day + timedelta(days=offset)
+        if not _rrule_matches(d, anchor.date(), rule):
+            continue
+        occ = datetime.combine(d, anchor.time())
+        if occ <= anchor and offset:
+            continue
+        if occ in exdates or d in exdates:
+            if occ > threshold:
+                passed += 1
+                continue
+            passed += 1
+            continue
+        if occ > threshold:
+            if until and occ > until:
+                return None, passed
+            if count is not None and passed >= count:
+                return None, passed
+            return occ, passed
+        passed += 1
+    raise ValueError("no next occurrence within 6 years")
+
+
+
 def set_task_completed(uid, completed):
     """Mark one VTODO in Riley's Tasks list completed (or reopen for undo).
 
@@ -528,11 +678,49 @@ def set_task_completed(uid, completed):
         prefix = f"/remote.php/dav/calendars/{NC_USER}/{TASK_CAL}/"
         if not href.startswith(prefix) or ".." in href or not href.endswith(".ics"):
             return 403, {"error": "task href outside Tasks list"}
-        if completed and "RRULE" in res["props"]:
-            return 409, {"error": "recurring task: complete it in Nextcloud Tasks"}
+        recurring = "RRULE" in res["props"]
         url = NC_URL + href
+        if not completed:
+            snap = _undo_snapshots.pop(uid, None)
+            if snap and snap[0] == url and snap[2] > time.time():
+                _dav_raw("PUT", url, snap[1],
+                         "text/calendar; charset=utf-8", {})
+                with _cache_lock:
+                    _cache.pop("tasks", None)
+                return 200, {"ok": True, "uid": uid, "completed": False,
+                             "restored": True}
         _, headers, ics = _dav_raw("GET", url)
         etag = headers.get("ETag") or res["etag"]
+        advance = None  # (delta, new_rrule_or_None, next_dt)
+        if completed and recurring:
+            props = res["props"]
+            anchor_key = next((k for k in props if k.startswith("DUE")), None) \
+                or next((k for k in props if k.startswith("DTSTART")), None)
+            if not anchor_key:
+                return 409, {"error": "recurring task has no due/start date"}
+            anchor, _ = _parse_ical_dt(props[anchor_key])
+            exdates = set()
+            for k, v in props.items():
+                if k.startswith("EXDATE"):
+                    for piece in v.split(","):
+                        try:
+                            ex_dt, ex_is_date = _parse_ical_dt(piece)
+                            exdates.add(ex_dt.date() if ex_is_date else ex_dt)
+                        except ValueError:
+                            pass
+            rule = _parse_rrule(props["RRULE"])
+            try:
+                nxt, passed = _next_occurrence(anchor, rule, exdates)
+            except ValueError as e:
+                return 409, {"error": f"recurring task: {e}"}
+            if nxt is not None:
+                new_rule = None
+                if "COUNT" in rule:
+                    remaining = int(rule["COUNT"]) - passed
+                    new_rule = ";".join(
+                        f"{k}={remaining if k == 'COUNT' else v}"
+                        for k, v in rule.items())
+                advance = (nxt - anchor, new_rule, nxt)
         now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         lines = ics.replace("\r\n", "\n").split("\n")
         out, in_todo, seen = [], False, set()
@@ -542,7 +730,12 @@ def set_task_completed(uid, completed):
                 in_todo = True
             elif upper.startswith("END:VTODO"):
                 if in_todo:
-                    if completed:
+                    if advance:
+                        for key, val in (("STATUS", "NEEDS-ACTION"),
+                                         ("PERCENT-COMPLETE", "0")):
+                            if key not in seen:
+                                out.append(f"{key}:{val}")
+                    elif completed:
                         for key, val in (("STATUS", "COMPLETED"),
                                          ("PERCENT-COMPLETE", "100"),
                                          ("COMPLETED", now)):
@@ -558,17 +751,40 @@ def set_task_completed(uid, completed):
                 in_todo = False
             elif in_todo and ":" in line:
                 key = line.split(":", 1)[0].split(";")[0].strip().upper()
-                if key == "COMPLETED" and not completed:
-                    continue  # drop completion stamp on reopen
+                if advance and key in ("DUE", "DTSTART"):
+                    head, raw = line.split(":", 1)
+                    try:
+                        dt, is_date = _parse_ical_dt(raw)
+                        line = head + ":" + _fmt_ical_dt(
+                            dt + advance[0], is_date, raw.strip().endswith("Z"))
+                    except ValueError:
+                        pass
+                elif advance and key == "RRULE" and advance[1]:
+                    line = "RRULE:" + advance[1]
+                elif advance and key == "EXDATE":
+                    head, raw = line.split(":", 1)
+                    keep = []
+                    for piece in raw.split(","):
+                        try:
+                            ex_dt, _ = _parse_ical_dt(piece)
+                            if ex_dt >= advance[2]:
+                                keep.append(piece)
+                        except ValueError:
+                            keep.append(piece)
+                    if not keep:
+                        continue
+                    line = head + ":" + ",".join(keep)
+                if key == "COMPLETED" and (not completed or advance):
+                    continue  # drop completion stamp on reopen/advance
                 if key in ("STATUS", "PERCENT-COMPLETE", "COMPLETED",
                            "LAST-MODIFIED", "SEQUENCE"):
                     if key in seen:
                         continue
                     seen.add(key)
                     if key == "STATUS":
-                        line = "STATUS:" + ("COMPLETED" if completed else "NEEDS-ACTION")
+                        line = "STATUS:" + ("COMPLETED" if completed and not advance else "NEEDS-ACTION")
                     elif key == "PERCENT-COMPLETE":
-                        line = "PERCENT-COMPLETE:" + ("100" if completed else "0")
+                        line = "PERCENT-COMPLETE:" + ("100" if completed and not advance else "0")
                     elif key == "COMPLETED":
                         line = f"COMPLETED:{now}"
                     elif key == "LAST-MODIFIED":
@@ -584,13 +800,21 @@ def set_task_completed(uid, completed):
             new_ics += "\r\n"
         put_headers = {"If-Match": etag} if etag else {}
         _dav_raw("PUT", url, new_ics, "text/calendar; charset=utf-8", put_headers)
+        if completed:
+            _undo_snapshots[uid] = (url, ics, time.time() + 3600)
     except urllib.error.HTTPError as e:
         return 502, {"error": f"Nextcloud CalDAV returned HTTP {e.code}"}
     except Exception as e:
         return 502, {"error": f"Nextcloud CalDAV unreachable ({type(e).__name__})"}
     with _cache_lock:
         _cache.pop("tasks", None)
-    return 200, {"ok": True, "uid": uid, "completed": completed}
+    result = {"ok": True, "uid": uid, "completed": completed}
+    if advance:
+        result.update({"recurring": True,
+                       "next_due": advance[2].date().isoformat()})
+    elif completed and recurring:
+        result.update({"recurring": True, "series_ended": True})
+    return 200, result
 
 
 # ------------------------------------------------------------------- weave
@@ -850,7 +1074,10 @@ if(!uid||item.classList.contains('done'))return;btn.disabled=true;item.classList
 setTimeout(()=>item.classList.add('gone'),480);
 window._lastDoneUid=uid;showToast(`<span>Completed \u201c${esc(title)}\u201d</span><button onclick="undoTask(window._lastDoneUid)">Undo</button>`);
 try{const r=await fetch('/api/tasks/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});
-if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.error||('HTTP '+r.status));}}
+const d=await r.json().catch(()=>({}));
+if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+if(d.next_due){const nd=new Date(d.next_due+'T12:00:00');
+showToast(`<span>Done \u201c${esc(title)}\u201d \u00b7 next ${nd.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})}</span><button onclick="undoTask(window._lastDoneUid)">Undo</button>`);}}
 catch(err){item.classList.remove('done','gone');btn.disabled=false;
 showToast(`<span>Could not complete: ${esc(err.message)}</span>`);}}
 async function undoTask(uid){document.getElementById('toast').classList.remove('show');
