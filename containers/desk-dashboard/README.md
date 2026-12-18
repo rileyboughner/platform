@@ -3,7 +3,8 @@
 **Dashboard** is the S22 desk screen (Riley, 2026-12-18); **Platform**
 is the server-metrics web app (`dashboard/`,
 dashboard.rileyboughner.dev) where fleet settings and users are
-managed. The gear sheet here edits the same shared settings/users.
+managed. Dashboard has no settings UI (Riley, 2026-12-18); it only
+applies the shared settings Platform edits.
 
 Echo Show-style desk dashboard for Riley's Galaxy S22 Ultra kiosk
 (Fully Kiosk / WallPanel, landscape). Seamless glass over the dynamic dotfiles theme (shared tokens: 16px cards / 12px buttons / 999px pills, system font, #1ed760 accent, rgba(255,255,255,.06) glass / .08 border),
@@ -92,16 +93,14 @@ Run: `docker compose up -d` in this folder (needs `.env` with `HA_TOKEN=`).
 
 ## Settings (universal fleet settings)
 
-Gear button (top right) opens the settings sheet (same sheet as Platform): accent color
-(presets + custom picker), glass intensity, corner radius, night mode,
-idle return-to-clock. Changes apply live as CSS tokens and persist
-server-side in `settings/settings.json` (rw bind mount, gitignored;
-defaults are the shared design tokens).
+No settings UI here — accent/glass/radius/night-mode/auto-return are
+edited in Platform only. Dashboard reads the shared
+`settings/settings.json` (rw bind mount, gitignored; defaults are the
+shared design tokens) and applies changes live as CSS tokens.
 
 - `GET /api/settings` -> `{app, settings, tokens}` where tokens are the
   derived CSS variables (`--accent`, `--accent-dim`, `--glass`,
   `--glass-border`, `--radius-card`, `--radius-btn`, `--radius-pill`).
-- `POST /api/settings` with any subset; values validated/clamped.
 - `/api/data` also carries `settings`, so the dashboard picks up changes
   within its 30s poll even if edited elsewhere.
 - Fleet apps (Reel/Weave/Practice/Beast) consume this **server-side**:
@@ -112,14 +111,15 @@ defaults are the shared design tokens).
 
 ## User management
 
-Settings sheet Users section: create users, admin flag, per-app access
-chips (Weave/Reel/Practice/Beast/Platform), delete. Weave is the
+User management lives in Platform's settings sheet only (create users,
+admin flag, per-app access chips Weave/Reel/Practice/Beast/Platform,
+delete) — Dashboard has no users UI or endpoints. Weave is the
 identity store (`user_app_access` table, migration 0025); admins
 implicitly have every app, non-admins need a grant. Enforcement:
 Weave login + session extractor, Reel login + session (live lookup),
 Practice/Beast login via Weave `POST /api/auth/verify` (no session
-minted). Dashboard/Platform proxy user CRUD to Weave `/api/internal/users`
-with `PLATFORM_INTERNAL_SECRET` (both .env files, server-side only).
+minted). Platform proxies user CRUD to Weave `/api/internal/users`
+with `PLATFORM_INTERNAL_SECRET` (server-side only).
 Dashboard itself remains tailnet-trusted on the kiosk (no login); the
 platform access flag gates the Platform web app account. Existing
 Practice cookies (30d) and Beast public reads are unchanged; Beast

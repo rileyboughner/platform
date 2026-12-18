@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Dashboard -- S22 desk screen + fleet settings for Riley's kiosk.
+"""Dashboard -- S22 desk screen for Riley's kiosk.
 
 Naming (Riley, 2026-12-18): Dashboard is this S22 side screen
 (desk-dashboard, :8104); Platform is the server-metrics web app
 (dashboard/, dashboard.rileyboughner.dev) where fleet settings and
-users are managed. The gear sheet here edits the same shared
-settings/users for convenience.
+users are managed. Dashboard has no settings UI (Riley,
+2026-12-18); it only applies the shared settings Platform edits.
 Universal fleet settings (accent, glass, radius, night mode,
 auto-return) live in SETTINGS_FILE and are served at /api/settings
 for the other fleet apps (Reel/Weave/Practice/Beast) to consume
@@ -1311,7 +1311,8 @@ def get_theme():
     return cached("theme", 20, fetch)
 
 # ------------------------------------------------------- platform settings
-# Universal fleet settings, edited from the Platform/Dashboard sheet.
+# Universal fleet settings, edited from Platform only; Dashboard
+# reads/applies them (no settings UI or write endpoint here).
 # Defaults are the shared design tokens (docs/design-system.md).
 SETTINGS_DEFAULTS = {
     "accent": "#1ed760",
@@ -1320,7 +1321,6 @@ SETTINGS_DEFAULTS = {
     "night_mode": True,     # dim red 20:00-05:00
     "auto_return_mins": 3,  # idle return to clock card; 0 = off
 }
-_settings_lock = threading.Lock()
 
 
 def _clean_settings(raw):
@@ -1356,16 +1356,6 @@ def get_settings():
     except Exception:
         return dict(SETTINGS_DEFAULTS)
 
-
-def save_settings(raw):
-    settings = _clean_settings({**get_settings(), **(raw or {})})
-    with _settings_lock:
-        os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
-        tmp = SETTINGS_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(settings, f, indent=2)
-        os.replace(tmp, SETTINGS_FILE)
-    return settings
 
 
 def settings_payload():
@@ -1444,35 +1434,6 @@ def icon_png(size):
     _icon_cache[key] = png
     return png
 
-
-# --------------------------------------------------------- user management
-# Weave is the identity store for the fleet. Platform/Dashboard manage users via
-# Weave's internal API (x-internal-secret, server-side only): create,
-# admin flag, per-app access (weave/reel/practice/beast/platform).
-# Admins implicitly have every app; access rows gate non-admins.
-FLEET_APPS = ("weave", "reel", "practice", "beast", "platform")
-
-
-def weave_users(method, path="/api/internal/users", payload=None):
-    if not PLATFORM_SECRET:
-        return 503, {"error": "user management not configured"}
-    data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(
-        f"{WEAVE_URL}{path}", data=data, method=method,
-        headers={"Content-Type": "application/json",
-                 "x-internal-secret": PLATFORM_SECRET,
-                 "User-Agent": "platform/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            body = resp.read()
-            return resp.status, (json.loads(body) if body else {})
-    except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.loads(e.read() or b"{}")
-        except Exception:
-            return e.code, {"error": f"Weave returned {e.code}"}
-    except Exception as e:
-        return 502, {"error": f"Weave unreachable ({type(e).__name__})"}
 
 
 # ---------------------------------------------------------------------- page
@@ -1678,62 +1639,11 @@ button.pctl.main svg{width:56px;height:56px}
  #handoff .h-title{max-width:86vw;white-space:normal}
  #p-row{flex-wrap:wrap}
 }
-#gear{position:fixed;top:2vh;right:2.5vw;z-index:7;width:60px;height:60px;border-radius:var(--radius-pill);border:1px solid var(--glass-border);background:var(--glass);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);color:var(--ink);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
-#gear svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#gear:active{transform:scale(.94)}
-#settings{position:fixed;inset:0;z-index:16;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}
-#settings.open{display:flex}
-.sheet{width:min(720px,92vw);max-height:92vh;overflow-y:auto;background:rgba(18,18,20,.88);border:1px solid var(--glass-border);border-radius:var(--radius-card);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);padding:28px 32px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
-.sheet h1{font-size:32px;font-weight:800;letter-spacing:-.02em;margin:0}
-.sheet .sub{color:var(--muted-text);font-size:17px;margin:4px 0 8px}
-.srow{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 0;border-top:1px solid var(--glass-border);font-size:21px;font-weight:650}
-.srow .hint{display:block;color:var(--muted-text);font-size:15px;font-weight:500;margin-top:2px}
-.swatches{display:flex;gap:12px;align-items:center}
-.swatch{width:46px;height:46px;border-radius:var(--radius-pill);border:2px solid transparent;cursor:pointer;padding:0}
-.swatch.sel{border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.35)}
-#s-accent-custom{width:46px;height:46px;border:1px solid var(--glass-border);border-radius:var(--radius-pill);background:var(--glass);padding:4px;cursor:pointer}
-.sheet input[type=range]{width:240px;height:40px;accent-color:var(--accent);cursor:pointer}
-.seg{display:flex;gap:8px}
-.seg button{min-height:48px;border-radius:var(--radius-btn);border:1px solid var(--glass-border);background:var(--glass);color:var(--ink);font-size:18px;font-weight:700;padding:8px 16px;cursor:pointer}
-.seg button.sel{background:var(--accent);color:#000;border-color:var(--accent)}
-.switch{width:76px;height:44px;border-radius:var(--radius-pill);border:1px solid var(--glass-border);background:var(--glass);cursor:pointer;position:relative;padding:0;flex:0 0 auto}
-.switch i{position:absolute;top:4px;left:4px;width:34px;height:34px;border-radius:var(--radius-pill);background:var(--muted-text);transition:all .2s ease}
-.switch.on{background:var(--accent-dim);border-color:var(--accent)}
-.switch.on i{left:36px;background:var(--accent)}
-#s-close{width:100%;min-height:60px;margin-top:20px;border:0;border-radius:var(--radius-btn);background:var(--accent);color:#000;font-size:22px;font-weight:800;cursor:pointer}
-.urow{padding:14px 0;border-top:1px solid var(--glass-border)}
-.urow .uhead{display:flex;align-items:center;gap:14px}
-.urow .uname{font-size:22px;font-weight:750;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.urow .adminlab{color:var(--muted-text);font-size:15px;font-weight:650}
-.uchips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.uchip{min-height:44px;border-radius:var(--radius-pill);border:1px solid var(--glass-border);background:var(--glass);color:var(--muted-text);font-size:16px;font-weight:700;padding:8px 16px;cursor:pointer;text-transform:capitalize}
-.uchip.on{background:var(--accent-dim);color:var(--accent);border-color:var(--accent)}
-.udel{border:1px solid var(--glass-border);background:transparent;color:var(--red);border-radius:var(--radius-btn);min-height:44px;padding:8px 14px;font-size:16px;font-weight:700;cursor:pointer}
-.uform{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
-.uform input{flex:1;min-width:160px;min-height:52px;border-radius:var(--radius-btn);border:1px solid var(--glass-border);background:var(--glass);color:var(--ink);font-size:18px;padding:10px 14px;font-family:var(--font)}
-#u-create{min-height:52px;border:0;border-radius:var(--radius-btn);background:var(--accent);color:#000;font-size:18px;font-weight:800;padding:10px 22px;cursor:pointer}
-#u-msg{color:var(--amber);font-size:16px;min-height:20px;margin-top:8px}
-@media(max-height:520px){#gear{width:48px;height:48px;top:1.4vh}#gear svg{width:24px;height:24px}.sheet{padding:16px 24px}.sheet h1{font-size:24px}.srow{padding:10px 0;font-size:18px}.swatch,#s-accent-custom{width:38px;height:38px}}
 </style></head><body><div id="shift">
 <main id="deck"></main>
 <button class="edge" id="prev" aria-label="Previous card"></button>
 <button class="edge" id="next" aria-label="Next card"></button>
 <div id="dots"></div>
-<button id="gear" onclick="openSettings()" aria-label="Dashboard settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
-<div id="settings"><div class="sheet">
-<h1>Dashboard</h1><p class="sub">Universal settings for your fleet of apps. Changes save on the server and apply here and in Platform right away; other apps read them from Platform.</p>
-<div class="srow"><span>Accent color<span class="hint">Buttons, toggles, progress, active states</span></span><span class="swatches" id="s-swatches"></span></div>
-<div class="srow"><span>Glass<span class="hint">How frosted the panels are</span></span><input type="range" id="s-glass" min="0" max="16" step="1"></div>
-<div class="srow"><span>Corner radius<span class="hint">Cards and buttons</span></span><input type="range" id="s-radius" min="0" max="28" step="2"></div>
-<div class="srow"><span>Night mode<span class="hint">Dim red 8 PM to 5 AM</span></span><button class="switch" id="s-night" onclick="setSetting('night_mode',!PSET.night_mode)" aria-label="Toggle night mode"><i></i></button></div>
-<div class="srow"><span>Return to clock<span class="hint">Idle time before Dashboard goes home</span></span><span class="seg" id="s-return"></span></div>
-<div class="srow"><span>Users<span class="hint">One account for the fleet. Admins get every app; toggles grant non-admins per app.</span></span></div>
-<div id="u-list"><p class="sub">Loading users\u2026</p></div>
-<div class="uform"><input id="u-name" placeholder="Username" autocomplete="off"><input id="u-pass" type="password" placeholder="Password" autocomplete="new-password"><button id="u-create" onclick="createUser()">Create user</button></div>
-<div class="uchips" id="u-new-apps"></div>
-<div id="u-msg"></div>
-<button id="s-close" onclick="closeSettings()">Done</button>
-</div></div>
 <div id="toast"></div>
 </div>
 <div id="handoff"><div><div class="h-title" id="h-title"></div><div class="h-sub" id="h-sub"></div></div><button class="h-watch" onclick="handoffWatch()">Watch here</button><div id="h-timer"></div></div>
@@ -2097,10 +2007,9 @@ async function undoTask(uid){document.getElementById('toast').classList.remove('
 try{await fetch('/api/tasks/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});}catch(e){}
 load();}
 const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="panel">${inner}</div></section>`;
-/* Universal fleet settings: server-persisted, applied live as CSS
-   tokens. /api/data carries them every 30s; the sheet POSTs changes. */
+/* Universal fleet settings: edited in Platform, applied live here
+   as CSS tokens. /api/data carries them every 30s. */
 let PSET={accent:'#1ed760',glass:.06,radius:16,night_mode:true,auto_return_mins:3};
-const ACCENTS=['#1ed760','#38bdf8','#a78bfa','#fbbf24','#f472b6','#60a5fa','#e6e6e6'];
 function applySettings(st){if(!st)return;PSET={...PSET,...st};const r=document.documentElement.style;
 r.setProperty('--accent',PSET.accent);
 r.setProperty('--accent-dim',`color-mix(in srgb, ${PSET.accent} 16%, transparent)`);
@@ -2112,58 +2021,7 @@ if(PSET.accent!==applySettings._accent){applySettings._accent=PSET.accent;const 
 const f=document.querySelector('link[rel="icon"][type="image/svg+xml"]');if(f)f.href='/favicon.ico'+v;
 const m=document.querySelector('link[rel="manifest"]');if(m)m.href='/manifest.webmanifest'+v;
 const p=document.querySelector('link[rel="icon"][type="image/png"]');if(p)p.href='/icons/icon-192.png'+v;}
-tick();paintSettings();}
-function paintSettings(){const sw=document.getElementById('s-swatches');if(!sw)return;
-sw.innerHTML=ACCENTS.map(c=>`<button class="swatch${c===PSET.accent?' sel':''}" style="background:${c}" onclick="setSetting('accent','${c}')" aria-label="Accent ${c}"></button>`).join('')
-+`<input type="color" id="s-accent-custom" value="${PSET.accent}" onchange="setSetting('accent',this.value)" aria-label="Custom accent color">`;
-document.getElementById('s-glass').value=Math.round(PSET.glass*100);
-document.getElementById('s-radius').value=PSET.radius;
-document.getElementById('s-night').classList.toggle('on',!!PSET.night_mode);
-document.getElementById('s-return').innerHTML=[0,1,3,5,10].map(m=>`<button class="${m===PSET.auto_return_mins?'sel':''}" onclick="setSetting('auto_return_mins',${m})">${m===0?'Off':m+'m'}</button>`).join('');}
-let saveTimer=null;
-function setSetting(k,v){applySettings({[k]:v});lastTouch=Date.now();
-clearTimeout(saveTimer);saveTimer=setTimeout(async()=>{try{const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(PSET)});
-if(r.ok)applySettings((await r.json()).settings);}catch(e){}},250);}
-document.getElementById('s-glass').addEventListener('input',e=>setSetting('glass',e.target.value/100));
-document.getElementById('s-radius').addEventListener('input',e=>setSetting('radius',+e.target.value));
-function openSettings(){paintSettings();loadUsers();document.getElementById('settings').classList.add('open');lastTouch=Date.now();}
-function closeSettings(){document.getElementById('settings').classList.remove('open');lastTouch=Date.now();}
-document.getElementById('settings').addEventListener('click',e=>{if(e.target.id==='settings')closeSettings();});
-/* User management: proxies to Weave internal API server-side. */
-const FLEET=['weave','reel','practice','beast','platform'];
-let USERS=[],newApps=new Set(['weave']),newAdmin=false;
-function uMsg(m){document.getElementById('u-msg').textContent=m||'';}
-async function loadUsers(){try{const r=await fetch('/api/users');const d=await r.json();
-if(!r.ok)throw new Error(d.error||('HTTP '+r.status));USERS=d.users||d;paintUsers();}
-catch(e){document.getElementById('u-list').innerHTML='<p class="sub">Users unavailable: '+esc(e.message)+'</p>';}}
-function paintUsers(){document.getElementById('u-list').innerHTML=USERS.map(u=>`
-<div class="urow"><div class="uhead"><span class="uname">${esc(u.username)}</span>
-<span class="adminlab">Admin</span><button class="switch${u.is_admin?' on':''}" onclick="patchUser('${u.id}',{is_admin:${u.is_admin?'false':'true'}})" aria-label="Toggle admin for ${esc(u.username)}"><i></i></button>
-<button class="udel" onclick="deleteUser('${u.id}','${esc(u.username)}')">Delete</button></div>
-<div class="uchips">${FLEET.map(a=>`<button class="uchip${(u.apps||[]).includes(a)?' on':''}" onclick="toggleApp('${u.id}','${a}')">${a}</button>`).join('')}</div></div>`).join('')
-paintNewApps();}
-function paintNewApps(){document.getElementById('u-new-apps').innerHTML=
-`<button class="uchip${newAdmin?' on':''}" onclick="newAdmin=!newAdmin;paintNewApps()">admin</button>`
-+FLEET.map(a=>`<button class="uchip${newApps.has(a)?' on':''}" onclick="newApps.has('${a}')?newApps.delete('${a}'):newApps.add('${a}');paintNewApps()">${a}</button>`).join('');}
-async function patchUser(id,body){uMsg('');try{const r=await fetch('/api/users/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));await loadUsers();}
-catch(e){uMsg(e.message);}}
-function toggleApp(id,app){const u=USERS.find(x=>x.id===id);if(!u)return;
-const apps=new Set(u.apps||[]);apps.has(app)?apps.delete(app):apps.add(app);
-patchUser(id,{apps:[...apps]});}
-async function createUser(){const username=document.getElementById('u-name').value.trim();
-const password=document.getElementById('u-pass').value;
-if(!username||!password){uMsg('Username and password required');return;}
-uMsg('');try{const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},
-body:JSON.stringify({username,password,is_admin:newAdmin,apps:[...newApps]})});
-const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
-document.getElementById('u-name').value='';document.getElementById('u-pass').value='';
-newApps=new Set(['weave']);newAdmin=false;await loadUsers();uMsg('Created '+username);}
-catch(e){uMsg(e.message);}}
-async function deleteUser(id,name){if(!confirm('Delete user '+name+'? This removes their fleet account.'))return;
-uMsg('');try{const r=await fetch('/api/users/'+id,{method:'DELETE'});
-const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));await loadUsers();}
-catch(e){uMsg(e.message);}}
+tick();}
 async function load(){if(player.open)return;try{const d=await (await fetch('/api/data')).json();
 const keep=idx;const tops=[...deck.querySelectorAll('.list')].map(l=>l.scrollTop);
 if(d.theme){const r=document.documentElement.style,t=d.theme;
@@ -2326,9 +2184,6 @@ class Handler(BaseHTTPRequestHandler):
                                   "application/json", 404)
         if self.path.startswith("/reel/"):
             return self._reel_proxy("GET")
-        if self.path == "/api/users":
-            code, obj = weave_users("GET")
-            return self._send(json.dumps(obj), "application/json", code)
         if self.path == "/api/settings":
             return self._send(json.dumps(settings_payload()),
                               "application/json",
@@ -2346,29 +2201,6 @@ class Handler(BaseHTTPRequestHandler):
             data["generated_at"] = datetime.now(LOCAL_TZ).isoformat()
             return self._send(json.dumps(data), "application/json")
         return self._send('{"error":"not found"}', "application/json", 404)
-
-    def _user_id_path(self):
-        m = re.fullmatch(r"/api/users/([A-Za-z0-9-]+)", self.path)
-        return m.group(1) if m else None
-
-    def do_PATCH(self):
-        uid = self._user_id_path()
-        if not uid:
-            return self._send('{"error":"not found"}', "application/json", 404)
-        length = int(self.headers.get("Content-Length") or 0)
-        try:
-            payload = json.loads(self.rfile.read(length) or b"{}")
-        except Exception:
-            payload = {}
-        code, obj = weave_users("PATCH", f"/api/internal/users/{uid}", payload)
-        return self._send(json.dumps(obj), "application/json", code)
-
-    def do_DELETE(self):
-        uid = self._user_id_path()
-        if not uid:
-            return self._send('{"error":"not found"}', "application/json", 404)
-        code, obj = weave_users("DELETE", f"/api/internal/users/{uid}")
-        return self._send(json.dumps(obj), "application/json", code)
 
     def do_HEAD(self):
         if self.path.startswith("/reel/"):
@@ -2392,18 +2224,6 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/tasks/reopen":
             code, obj = set_task_completed(payload.get("uid", ""), False)
             return self._send(json.dumps(obj), "application/json", code)
-        if self.path == "/api/users":
-            code, obj = weave_users("POST", payload=payload)
-            return self._send(json.dumps(obj), "application/json", code)
-        if self.path == "/api/settings":
-            try:
-                return self._send(json.dumps(
-                    {"app": "platform", "settings": save_settings(payload)}),
-                    "application/json")
-            except OSError as e:
-                return self._send(json.dumps(
-                    {"error": f"settings not saved ({type(e).__name__})"}),
-                    "application/json", 500)
         if self.path == "/api/ha/toggle":
             code, obj = ha_toggle(payload.get("entity_id", ""))
             return self._send(json.dumps(obj), "application/json", code)
