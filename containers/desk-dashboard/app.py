@@ -1399,15 +1399,18 @@ const key=ho.media_id+'|'+ho.updated_at;
 if(key!==handledHandoff){handledHandoff=key;hideHandoff();go(3);
 await handoffPost('/api/handoff/claim',{device_name:'desk-dashboard',position_secs:ho.position_secs});
 handoffActive=true;
-if(!(player.open&&player.id===ho.media_id))startWatch({media_type:ho.media_type,id:ho.media_id,
+if(player.open&&player.id===ho.media_id){seekToAbs(ho.position_secs);tryPlay();}else startWatch({media_type:ho.media_type,id:ho.media_id,
 title:(d.item&&d.item.id===ho.media_id)?d.item.title:'Reel',
 subtitle:(d.item&&d.item.id===ho.media_id)?d.item.subtitle:null,
 poster_url:(d.item&&d.item.id===ho.media_id)?d.item.poster_url:null,
 position_secs:ho.position_secs,duration_secs:ho.duration_secs});}}
-if(ho&&ho.state==='returning'){
-if(player.open&&player.id===ho.media_id){const pos=Math.floor(absPos());handoffActive=false;
-await stopWatch();await handoffPost('/api/handoff/ack-return',{device_name:'desk-dashboard',position_secs:pos});}
+if(ho&&ho.state==='returning'&&!returningHandled){
+returningHandled=true;
+if(player.open&&player.id===ho.media_id){const pos=Math.floor(absPos());handoffActive=false;pVideo().pause();
+await handoffPost('/api/handoff/ack-return',{device_name:'desk-dashboard',position_secs:pos,media_type:player.mediaType,media_id:player.id,duration_secs:player.duration?Math.floor(player.duration):null});
+await stopWatch();}
 else if(!player.open){await handoffPost('/api/handoff/ack-return',{device_name:'desk-dashboard',position_secs:ho.position_secs});}}
+if(!ho||ho.state==='pending_desk')returningHandled=false;
 if(!ho)handoffActive=false;
 const m=d&&d.available?d.item:null;
 const sig=m?[m.id,Math.floor(m.position_secs/5),m.active,m.desk_handoff_at].join('|'):(d&&d.available?'none':'unavail');
@@ -1453,6 +1456,7 @@ let info;try{const r=await fetch(`/reel/api/stream/${player.mediaType}/${player.
 {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start_secs:absStart})});
 if(!r.ok)throw new Error('HTTP '+r.status);info=await r.json();}
 catch(e){pStatus('Could not start stream ('+e.message+')');return;}
+if(info.start_secs!=null)player.offset=info.start_secs;
 const url='/reel'+info.playlist_url;
 // Native HLS on Android Chrome/WebView dies on Reel's growing transcode
 // playlists (see Reel useHlsSource.ts) -- hls.js/MSE whenever available,
@@ -1474,7 +1478,7 @@ player.lastSaved=-1;document.getElementById('player').classList.add('open');
 document.getElementById('p-title').textContent=player.title;pStatus('Loading…');pokeControls();
 if(m.poster_url)pVideo().poster=m.poster_url;else pVideo().removeAttribute('poster');
 clearInterval(player.saveTimer);clearInterval(player.tickTimer);
-player.saveTimer=setInterval(()=>{if(!pVideo().paused)saveWatch(false);},10000);
+player.saveTimer=setInterval(()=>{if(!pVideo().paused)saveWatch(false);},5000);
 player.tickTimer=setInterval(playerTick,500);
 let info=null;try{const r=await fetch(`/reel/api/stream/${m.media_type}/${m.id}`);
 if(r.ok)info=await r.json();}catch(e){}
@@ -1523,6 +1527,7 @@ document.getElementById('player').addEventListener('touchstart',pokeControls,{pa
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveWatch(true);});
 
+let returningHandled=false;
 let npSig='',npPos=0,npDur=0,npPlaying=false,npAt=0,npEtag='';
 const mmss=v=>v==null?'':Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
 function npTick(){const f=document.getElementById('np-fill'),p=document.getElementById('np-pos');if(!f||!p)return;
