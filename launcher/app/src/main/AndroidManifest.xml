@@ -191,6 +191,33 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+    
+        <!-- Pinned-shortcut confirmation (shortcuts/PinShortcutActivity).
+             Android sends ACTION_CONFIRM_PIN_SHORTCUT to the default
+             launcher when an app calls ShortcutManager.requestPinShortcut
+             (Chrome's PWA "Install / Add to Home screen"). Declaring this
+             is what makes isRequestPinShortcutSupported() true; without
+             it Chrome hides the install menu item entirely (2026-12-18). -->
+        <activity
+            android:name=".shortcuts.PinShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Legacy pre-Oreo INSTALL_SHORTCUT broadcast intake
+             (shortcuts/InstallShortcutReceiver). -->
+        <receiver
+            android:name=".shortcuts.InstallShortcutReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.android.launcher.action.INSTALL_SHORTCUT" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
