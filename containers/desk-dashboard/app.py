@@ -43,7 +43,7 @@ WEAVE_SECRET = os.environ.get("WEAVE_INTERNAL_SECRET", "")
 THEME_HUB = os.environ.get("THEME_HUB_URL", "http://100.124.77.118:8765").rstrip("/")
 # Host firewall blocks container->host hub access, so a host user timer
 # (desk-dashboard-theme-sync) mirrors hub /state into this file every 30s.
-THEME_FILE = os.environ.get("THEME_FILE", "/app/theme-state.json")
+THEME_FILE = os.environ.get("THEME_FILE", "/app/theme/theme-state.json")
 NC_USER = os.environ.get("NEXTCLOUD_USER", "").strip()
 NC_PASS = os.environ.get("NEXTCLOUD_APP_PASSWORD", "").strip()
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ", "America/New_York"))

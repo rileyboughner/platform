@@ -34,7 +34,7 @@ services:
       - "100.124.77.118:8104:8104"
     volumes:
       - /home/admin/.platform/containers/desk-dashboard/app.py:/app/app.py:ro
-      - /home/admin/.platform/containers/desk-dashboard/theme-state.json:/app/theme-state.json:ro
+      - /home/admin/.platform/containers/desk-dashboard:/app/theme:ro
       - /mnt/tank/services/jobs:/data/jobs:ro
       # Read-only Weave DB for now-playing (playback_state); no credentials.
       - /mnt/tank/services/weave:/data/weave:ro
