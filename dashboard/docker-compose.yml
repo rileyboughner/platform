@@ -19,7 +19,7 @@ services:
       - HA_TOKEN=${HA_TOKEN:-}
       - HA_URL=${HA_URL:-http://homeassistant:8123}
       - SEERR_URL=${SEERR_URL:-http://seerr:5055}
-      - CADVISOR_URL=${CADVISOR_URL:-}
+      - PROMETHEUS_URL=${PROMETHEUS_URL:-}
       - KUBECONFIG=/kube/k3s.yaml
       - K8S_API_SERVER=https://192.168.1.2:6443
       - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:-}
@@ -28,7 +28,7 @@ services:
       - /mnt/tank/services/jellyseer/settings.json:/mnt/tank/services/jellyseer/settings.json:ro
       # Canonical hostnames for the links section.
       - /mnt/tank/services/cloudflared/config.yml:/mnt/tank/services/cloudflared/config.yml:ro
-      # Docker API access for per-container state (cAdvisor covers the stats) and
+      # Docker API access for per-container state (stats API covers CPU/RAM) and
       # for the start/stop controls -- POSTing start/stop goes over the socket
       # connection itself, not a filesystem write, so :ro here is sufficient.
       - /var/run/docker.sock:/var/run/docker.sock:ro

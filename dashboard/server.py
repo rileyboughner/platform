@@ -2,7 +2,6 @@
 """Dashboard backend: reads secrets server-side, never echoes them, and
 proxies a handful of homelab APIs into one glanceable JSON payload."""
 
-import datetime
 import hmac
 import http.client
 import json
@@ -13,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
 import time
 import urllib.parse
 import urllib.request
@@ -29,7 +29,14 @@ SEERR_SETTINGS_PATH = os.environ.get(
 )
 
 
-CADVISOR_URL_OVERRIDE = os.environ.get("CADVISOR_URL", "").strip()
+# Direct Prometheus base URL if set; otherwise queries go through the
+# Kubernetes API service proxy (Prometheus is ClusterIP-only, never LAN-exposed).
+PROMETHEUS_URL_OVERRIDE = os.environ.get("PROMETHEUS_URL", "").strip()
+PROMETHEUS_SERVICE = os.environ.get(
+    "PROMETHEUS_SERVICE",
+    "monitoring-kube-prometheus-prometheus:9090",
+)
+PROMETHEUS_NAMESPACE = os.environ.get("PROMETHEUS_NAMESPACE", "monitoring")
 DOCKER_SOCKET = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
 HOST_UPTIME_PATH = os.environ.get("HOST_UPTIME_PATH", "/host/proc-uptime")
 DISK_PATH = os.environ.get("DISK_PATH", "/mnt/tank/services/jellyseer/settings.json")
@@ -93,7 +100,7 @@ GROUPS = {
     ],
     "Network & Auth": [
         "cloudflared", "authentik-server", "authentik-worker",
-        "authentik-postgresql-0", "cadvisor",
+        "authentik-postgresql-0",
     ],
     "Monitoring": [
         "monitoring-grafana", "alertmanager", "monitoring-kube-prometheus-operator",
@@ -167,24 +174,6 @@ def _docker_socket_post(path, timeout=10):
 
 def _docker_inspect(name, timeout=5):
     return _docker_socket_json(f"/containers/{name}/json", timeout=timeout)
-
-
-def _ts_to_epoch(ts):
-    base, _, frac = ts.rstrip("Z").partition(".")
-    dt = datetime.datetime.strptime(base, "%Y-%m-%dT%H:%M:%S")
-    micros = float("0." + frac) if frac else 0.0
-    return dt.timestamp() + micros
-
-
-def _cpu_percent(first_stat, last_stat, divisor=1):
-    try:
-        dt_ns = (_ts_to_epoch(last_stat["timestamp"]) - _ts_to_epoch(first_stat["timestamp"])) * 1e9
-        d_cpu_ns = last_stat["cpu"]["usage"]["total"] - first_stat["cpu"]["usage"]["total"]
-        if dt_ns <= 0:
-            return None
-        return round((d_cpu_ns / dt_ns) / divisor * 100, 1)
-    except (KeyError, TypeError, ZeroDivisionError):
-        return None
 
 
 # --------------------------------------------------------------- Seerr ----
@@ -281,44 +270,79 @@ def _cloudflared_port_map():
     return port_map
 
 
-def _cadvisor_base_url():
-    """cAdvisor sits on the plain default "bridge" network, which has no
-    embedded DNS, so resolve its reachable address via the Docker socket
-    we already mount read-only rather than joining another network."""
-    if CADVISOR_URL_OVERRIDE:
-        return CADVISOR_URL_OVERRIDE
-    info = _docker_socket_json("/containers/cadvisor/json", timeout=3)
-    networks = info["NetworkSettings"]["Networks"]
-    ip = next(iter(networks.values()))["IPAddress"]
-    return f"http://{ip}:8080"
+def _prometheus_query(promql, timeout=8):
+    """One instant PromQL query, returns the float value or None.
+
+    Prometheus has no NodePort (unauthenticated, so it stays off the LAN);
+    reach it through the k8s API service proxy with the kubeconfig the
+    dashboard already mounts. PROMETHEUS_URL overrides with a direct base."""
+    if PROMETHEUS_URL_OVERRIDE:
+        url = (f"{PROMETHEUS_URL_OVERRIDE}/api/v1/query?"
+               + urllib.parse.urlencode({"query": promql}))
+        data = _http_json(url, timeout=timeout)
+    else:
+        raw_path = (
+            f"/api/v1/namespaces/{PROMETHEUS_NAMESPACE}/services/"
+            f"{PROMETHEUS_SERVICE}/proxy/api/v1/query?"
+            + urllib.parse.urlencode({"query": promql})
+        )
+        out = subprocess.run(
+            ["kubectl", "--kubeconfig", KUBECONFIG, "--server", K8S_API_SERVER,
+             "get", "--raw", raw_path],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        if out.returncode != 0:
+            raise RuntimeError(out.stderr.strip()[:200])
+        data = json.loads(out.stdout)
+    results = (data.get("data") or {}).get("result") or []
+    if not results:
+        return None
+    return float(results[0]["value"][1])
+
+
+_host_cache = {"at": 0.0, "value": None}
+_host_cache_lock = threading.Lock()
+
+
+def _host_stats():
+    """Host CPU/RAM from Prometheus node-exporter metrics, cached 15s so
+    dashboard polling does not hammer the API proxy."""
+    now = time.time()
+    with _host_cache_lock:
+        if _host_cache["value"] is not None and now - _host_cache["at"] < 15:
+            return _host_cache["value"]
+    queries = {
+        "cpu_percent": '100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[2m])))',
+        "memory_total_bytes": "node_memory_MemTotal_bytes",
+        "memory_available_bytes": "node_memory_MemAvailable_bytes",
+        "num_cores": 'count(node_cpu_seconds_total{mode="idle"})',
+    }
+    values = {}
+    with _ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {k: pool.submit(_prometheus_query, q) for k, q in queries.items()}
+        for k, fut in futures.items():
+            values[k] = fut.result()
+    total = values["memory_total_bytes"]
+    available = values["memory_available_bytes"]
+    host = {
+        "cpu_percent": round(values["cpu_percent"], 1) if values["cpu_percent"] is not None else None,
+        "memory_used_bytes": int(total - available) if total and available is not None else None,
+        "memory_total_bytes": int(total) if total else None,
+        "num_cores": int(values["num_cores"]) if values["num_cores"] else None,
+    }
+    with _host_cache_lock:
+        _host_cache["at"] = now
+        _host_cache["value"] = host
+    return host
 
 
 def get_server():
     result = {}
 
     try:
-        cadvisor_url = _cadvisor_base_url()
-        machine = _http_json(f"{cadvisor_url}/api/v1.3/machine")
-        num_cores = machine.get("num_cores") or 1
-        mem_capacity = machine.get("memory_capacity")
-
-        root = _http_json(
-            f"{cadvisor_url}/api/v1.3/containers/",
-            method="POST",
-            body=json.dumps({"num_stats": 2, "subcontainers": False}).encode(),
-        )
-        rstats = root.get("stats", [])
-        host_cpu_pct = _cpu_percent(rstats[0], rstats[-1], num_cores) if len(rstats) >= 2 else None
-        host_mem_used = rstats[-1].get("memory", {}).get("working_set") if rstats else None
-
-        result["host"] = {
-            "cpu_percent": host_cpu_pct,
-            "memory_used_bytes": host_mem_used,
-            "memory_total_bytes": mem_capacity,
-            "num_cores": num_cores,
-        }
+        result["host"] = _host_stats()
     except Exception:
-        result["host_error"] = "cAdvisor is not reachable."
+        result["host_error"] = "Prometheus is not reachable."
 
     try:
         du = shutil.disk_usage(DISK_PATH)
@@ -340,9 +364,32 @@ def get_server():
 MAX_SANE_MEMORY_LIMIT = 2 ** 62  # above this, cgroups mean "no limit", not a real cap
 
 
+def _docker_container_stats(name, timeout=5):
+    """CPU/RAM for one container from the Docker stats API (stream=false
+    returns a precpu sample, so CPU% needs no second call)."""
+    st = _docker_socket_json(f"/containers/{name}/stats?stream=false", timeout=timeout)
+    cpu = st.get("cpu_stats") or {}
+    pre = st.get("precpu_stats") or {}
+    cpu_delta = ((cpu.get("cpu_usage") or {}).get("total_usage") or 0) - \
+        ((pre.get("cpu_usage") or {}).get("total_usage") or 0)
+    system_delta = (cpu.get("system_cpu_usage") or 0) - (pre.get("system_cpu_usage") or 0)
+    online = cpu.get("online_cpus") or len((cpu.get("cpu_usage") or {}).get("percpu_usage") or []) or 1
+    cpu_pct = None
+    if cpu_delta > 0 and system_delta > 0:
+        cpu_pct = round((cpu_delta / system_delta) * online * 100, 1)
+    mem = st.get("memory_stats") or {}
+    usage = mem.get("usage")
+    cache = (mem.get("stats") or {}).get("inactive_file") or 0
+    return {
+        "cpu_percent": cpu_pct,
+        "memory_bytes": int(usage - cache) if usage is not None else None,
+        "memory_limit_bytes": mem.get("limit"),
+    }
+
+
 def get_docker():
-    """Containers via the Docker socket, enriched with cAdvisor CPU/RAM and
-    a public URL when a published port has a cloudflared hostname."""
+    """Containers via the Docker socket, enriched with Docker stats API
+    CPU/RAM and a public URL when a published port has a cloudflared hostname."""
     port_map = _cloudflared_port_map()
     containers = {}
     try:
@@ -374,47 +421,34 @@ def get_docker():
         return {"error": "Docker socket is not reachable; container state unavailable."}
 
     result = {}
+    running = [n for n, c in containers.items() if c.get("state") == "running"]
     try:
-        cadvisor_url = _cadvisor_base_url()
         host_mem_total = None
         try:
-            machine = _http_json(f"{cadvisor_url}/api/v1.3/machine", timeout=5)
-            host_mem_total = machine.get("memory_capacity")
+            host_mem_total = _host_stats().get("memory_total_bytes")
         except Exception:
             pass
-        docker_stats = _http_json(
-            f"{cadvisor_url}/api/v1.3/docker",
-            timeout=8,
-            method="POST",
-            body=json.dumps({"num_stats": 2}).encode(),
-        )
-        for info in docker_stats.values():
-            aliases = info.get("aliases") or []
-            if not aliases:
-                continue
-            name = aliases[0]
-            stats = info.get("stats", [])
-            if not stats or name not in containers:
-                continue
-            cpu_pct = _cpu_percent(stats[0], stats[-1]) if len(stats) >= 2 else None
-            mem = stats[-1].get("memory", {}).get("working_set")
-            containers[name]["cpu_percent"] = cpu_pct
-            containers[name]["memory_bytes"] = mem
-
+        stats = {}
+        with _ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {name: pool.submit(_docker_container_stats, name) for name in running}
+            for name, fut in futures.items():
+                try:
+                    stats[name] = fut.result()
+                except Exception:
+                    pass
+        if running and not stats:
+            raise RuntimeError("no container stats returned")
+        for name, st in stats.items():
+            containers[name]["cpu_percent"] = st["cpu_percent"]
+            containers[name]["memory_bytes"] = st["memory_bytes"]
             # cgroups report "no limit" as a huge sentinel (e.g. uint64 max),
             # not as 0/absent -- anything past a sane ceiling means unset.
-            limit = ((info.get("spec") or {}).get("memory") or {}).get("limit")
-            if not limit or limit <= 0 or limit > MAX_SANE_MEMORY_LIMIT:
-                try:
-                    inspect = _docker_inspect(name, timeout=3)
-                    limit = (inspect.get("HostConfig") or {}).get("Memory")
-                except Exception:
-                    limit = None
+            limit = st["memory_limit_bytes"]
             if not limit or limit <= 0 or limit > MAX_SANE_MEMORY_LIMIT:
                 limit = host_mem_total
             containers[name]["memory_limit_bytes"] = limit
     except Exception:
-        result["stats_error"] = "cAdvisor is not reachable; CPU/RAM unavailable."
+        result["stats_error"] = "Container stats unavailable; CPU/RAM unavailable."
 
     result["containers"] = sorted(containers.values(), key=lambda c: c["name"])
     return result

@@ -18,7 +18,8 @@ Styled using the CSS custom properties generated in
 
 Stack: a single Python stdlib HTTP server (`server.py`) serving the
 static frontend and a `/api/all` endpoint that fans out to Seerr, Home
-Assistant, cAdvisor, the Docker socket, and kubectl. No frameworks, no
+Assistant, Prometheus (host CPU/RAM, via the k8s API service proxy),
+the Docker socket (container state + per-container stats), and kubectl. No frameworks, no
 build step.
 
 ## Auth
@@ -70,14 +71,12 @@ cp .env.example .env   # fill in HA_TOKEN when ready
 curl http://localhost:8099/
 ```
 
-`up.sh` runs `docker compose up -d --build` and then connects the
-container to the plain default `bridge` network, which is where
-cAdvisor lives. That network has no embedded DNS and the Docker
-engine refuses network-scoped aliases on it, so it can't be declared
-in `docker-compose.yml`'s `networks:` block — compose would reject the
-whole file. The dashboard resolves cAdvisor's address at runtime via
-the read-only Docker socket mount instead of hardcoding it. Re-running
-`up.sh` is safe any time the container is recreated.
+`up.sh` runs `docker compose up -d --build`. Host CPU/RAM come from
+Prometheus node-exporter metrics queried through the Kubernetes API
+service proxy (Prometheus is ClusterIP-only, never LAN-exposed);
+per-container CPU/RAM come from the Docker stats API over the
+read-only socket mount. Set `PROMETHEUS_URL` to bypass the proxy
+with a direct Prometheus base URL.
 
 ## Known follow-ups
 
