@@ -30,3 +30,22 @@ pixel-shift every minute, dim red night mode 20:00–05:00 (AMOLED burn-in).
 - Client refreshes `/api/data` every 30 s; clock is client-side.
 
 Run: `docker compose up -d` in this folder (needs `.env` with `HA_TOKEN=`).
+
+- Watch card (7th card, after Now Playing): latest Reel watch_state
+  across Riley's accounts (`admin,rileyboughner` — he watches as admin)
+  read from the read-only Reel DB mount, polled every 2s. Active
+  playback (saved <10 min ago) shows an amber dot on the card dot and a
+  banner (Watch here / Dismiss) without yanking the current card.
+  **Send to dashboard** in Reel web opens a server-coordinated handoff:
+  the dashboard auto-claims and auto-starts at position, heartbeats
+  position back, and stops + acks when Reel web asks to move back.
+  Streaming proxies through `/reel/*` (allowlisted stream/watch/handoff
+  paths only) with `REEL_INTERNAL_SECRET` added server-side; the phone
+  holds no credential. Direct play when Reel says so (mp4/h264/aac),
+  otherwise HLS transcode via vendored hls.js 1.5.17 (Apache-2.0,
+  `vendor/`) — Android WebView native HLS dies on Reel's growing
+  playlists. Dashboard joins `reel_default` (reel-server + reel-web
+  only) to reach `reel-reel-server-1:4533`; least exposure vs
+  arr_net/docker_default. No subtitles or live TV on the desk player;
+  transcode seeks outside the buffered window restart the transcode at
+  the target.

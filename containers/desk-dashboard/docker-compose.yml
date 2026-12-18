@@ -17,7 +17,8 @@ services:
       - "131"
       - "1000"
     command: ["python", "/app/app.py"]
-    # .env is server-only (gitignored): HA_TOKEN, optional Nextcloud app password.
+    # .env is server-only (gitignored): HA_TOKEN, optional Nextcloud app
+    # password, REEL_INTERNAL_SECRET (shared with Reel; Watch card).
     env_file:
       - .env
     environment:
@@ -28,16 +29,24 @@ services:
       - K8S_API_SERVER=https://192.168.1.2:6443
       - JOBS_STATE=/data/jobs/state.json
       - NEXTCLOUD_URL=http://nextcloud
+      # Reel server by container name on reel_default (below).
+      - REEL_URL=http://reel-reel-server-1:4533
     ports:
       # Tailnet only -- this binding is the auth boundary (page + HA toggles).
       # No cloudflared route, no LAN/public exposure.
       - "100.124.77.118:8104:8104"
     volumes:
       - /home/admin/.platform/containers/desk-dashboard/app.py:/app/app.py:ro
+      # Vendored hls.js (Apache-2.0, see vendor/hls.js-LICENSE): Android
+      # WebView native HLS dies on Reel's growing transcode playlists.
+      - /home/admin/.platform/containers/desk-dashboard/vendor:/app/vendor:ro
       - /home/admin/.platform/containers/desk-dashboard:/app/theme:ro
       - /mnt/tank/services/jobs:/data/jobs:ro
       # Read-only Weave DB for now-playing (playback_state); no credentials.
       - /mnt/tank/services/weave:/data/weave:ro
+      # Read-only Reel DB for Watch-card selection (latest watch_state
+      # across Riley's accounts); streaming still goes via the proxy.
+      - /mnt/tank/services/reel:/data/reel:ro
       # Read-only mount; app only GETs /containers/json for the count.
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # Read-only k3s kubeconfig: Prometheus via k8s API service proxy
@@ -46,8 +55,15 @@ services:
     networks:
       - proxy_net
       - docker_default
+      # Reel's own network (reel-server + reel-web only): joining it is
+      # the least-exposure route to reel-server -- arr_net would also
+      # expose the *arr stack to the dashboard, docker_default would
+      # expose Reel to every container on it.
+      - reel_default
 networks:
   proxy_net:
     external: true
   docker_default:
+    external: true
+  reel_default:
     external: true

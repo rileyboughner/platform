@@ -42,6 +42,21 @@ WEAVE_DB = os.environ.get("WEAVE_DB", "/data/weave/weave.db")
 WEAVE_USER = os.environ.get("WEAVE_USER", "rileyboughner")
 WEAVE_URL = os.environ.get("WEAVE_URL", "http://docker-weave-server-1:4533").rstrip("/")
 WEAVE_SECRET = os.environ.get("WEAVE_INTERNAL_SECRET", "")
+# Reel handoff: desk-dashboard joins reel_default (only reel-server +
+# reel-web live there -- least exposure vs arr_net/docker_default) and
+# proxies stream/watch calls server-side with the shared secret, so the
+# S22 never holds a credential. Secret in .env (600), same value as
+# Reel's docker/.env REEL_INTERNAL_SECRET.
+REEL_URL = os.environ.get("REEL_URL", "http://reel-reel-server-1:4533").rstrip("/")
+REEL_SECRET = os.environ.get("REEL_INTERNAL_SECRET", "").strip()
+HLS_JS = os.environ.get("HLS_JS_PATH", "/app/vendor/hls.min.js")
+REEL_DB = os.environ.get("REEL_DB", "/data/reel/reel.db")
+# Riley has two Reel/Weave accounts and watches as "admin" (verified
+# live 2026-12-18) while other state sits under "rileyboughner".
+# Selection must be latest activity across both, or a stale row under
+# the internal-secret user wins over what he is actually watching.
+REEL_USERS = tuple(u.strip() for u in os.environ.get(
+    "REEL_USERS", "admin,rileyboughner").split(",") if u.strip())
 THEME_HUB = os.environ.get("THEME_HUB_URL", "http://100.124.77.118:8765").rstrip("/")
 # Host firewall blocks container->host hub access, so a host user timer
 # (desk-dashboard-theme-sync) mirrors hub /state into this file every 30s.
@@ -892,6 +907,158 @@ def weave_command(command):
     return 200, {"ok": True, "command": command}
 
 
+# -------------------------------------------------------------------- reel
+def reel_json(path, method=None, payload=None, timeout=8):
+    data = json.dumps(payload).encode() if payload is not None else None
+    headers = {"x-internal-secret": REEL_SECRET}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(REEL_URL + path, data=data, method=method)
+    req.add_header("User-Agent", "desk-dashboard/1.0")
+    for k, v in headers.items():
+        req.add_header(k, v)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read()
+        return json.loads(body.decode("utf-8", "replace")) if body else None
+
+
+def _age_secs(ts):
+    """Seconds since a Reel UTC 'YYYY-MM-DD HH:MM:SS' timestamp, or None."""
+    if not ts:
+        return None
+    try:
+        dt = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return max(0.0, (datetime.now(timezone.utc) - dt).total_seconds())
+
+
+def _watching_from_db():
+    """Latest watch_state across Riley's Reel accounts, read-only SQLite
+    (same pattern as Weave now-playing). This is the selection source of
+    truth: whichever account he is actually watching under, latest
+    updated_at wins. Returns item dict or None; raises on DB errors."""
+    con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
+    try:
+        marks = ",".join("?" * len(REEL_USERS))
+        user_ids = [r[0] for r in con.execute(
+            f"SELECT id FROM users WHERE username IN ({marks})", REEL_USERS)]
+    finally:
+        con.close()
+    if not user_ids:
+        return None
+    con = sqlite3.connect(f"file:{REEL_DB}?mode=ro", uri=True, timeout=5)
+    try:
+        marks = ",".join("?" * len(user_ids))
+        row = con.execute(
+            "SELECT media_type, media_id, position_secs, duration_secs, "
+            "updated_at, desk_handoff_at FROM watch_state "
+            f"WHERE user_id IN ({marks}) AND watched = 0 AND position_secs > 0 "
+            "ORDER BY updated_at DESC LIMIT 1", user_ids).fetchone()
+        if not row:
+            return None
+        media_type, media_id, position, duration, updated, handoff = row
+        if media_type == "movie":
+            m = con.execute(
+                "SELECT title, poster_path FROM movies WHERE id = ?",
+                (media_id,)).fetchone()
+            if not m:
+                return None
+            title, subtitle, poster = m[0], None, m[1]
+            poster_url = (f"https://image.tmdb.org/t/p/w342{poster}"
+                          if poster else None)
+        else:
+            m = con.execute(
+                "SELECT s.title, e.season_number, e.episode_number, e.title, "
+                "e.still_path FROM episodes e JOIN shows s ON s.id = e.show_id "
+                "WHERE e.id = ?", (media_id,)).fetchone()
+            if not m:
+                return None
+            title = m[0]
+            subtitle = f"S{m[1]:02d}E{m[2]:02d}" + (f" \u00b7 {m[3]}" if m[3] else "")
+            poster_url = (f"https://image.tmdb.org/t/p/w300{m[4]}"
+                          if m[4] else None)
+    finally:
+        con.close()
+    return {"media_type": media_type, "id": media_id, "title": title,
+            "subtitle": subtitle, "poster_url": poster_url,
+            "position_secs": position, "duration_secs": duration,
+            "updated_at": updated, "desk_handoff_at": handoff}
+
+
+def get_watching():
+    """Latest Reel item for Riley. active = position saved within 10 min
+    (Reel web saves every 15s while playing); handoff_age_secs is set by
+    the web player's explicit Send to desk button. Selection reads the
+    Reel DB directly (latest across his accounts); the continue-watching
+    API is the fallback if the DB mount is unavailable."""
+    if not REEL_SECRET:
+        return unavailable("Reel internal secret not configured")
+    item = None
+    try:
+        item = _watching_from_db()
+    except Exception:
+        item = None
+    if item is None:
+        try:
+            d = reel_json("/api/home/continue-watching", timeout=6)
+        except urllib.error.HTTPError as e:
+            return unavailable(f"Reel returned HTTP {e.code}")
+        except Exception as e:
+            return unavailable(f"Reel unreachable ({type(e).__name__})")
+        items = (d or {}).get("items") or []
+        if not items:
+            return {"available": True, "item": None}
+        item = dict(items[0])
+    item["age_secs"] = _age_secs(item.get("updated_at"))
+    item["handoff_age_secs"] = _age_secs(item.get("desk_handoff_at"))
+    item["active"] = item["age_secs"] is not None and item["age_secs"] < 600
+    return {"available": True, "item": item, "handoff": _handoff_from_db()}
+
+
+def _handoff_from_db():
+    """Latest playback_handoff row across Riley's accounts, or None.
+    Table may not exist until Reel server migrates; then no handoff."""
+    try:
+        con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            marks = ",".join("?" * len(REEL_USERS))
+            user_ids = [r[0] for r in con.execute(
+                f"SELECT id FROM users WHERE username IN ({marks})", REEL_USERS)]
+        finally:
+            con.close()
+        if not user_ids:
+            return None
+        con = sqlite3.connect(f"file:{REEL_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            marks = ",".join("?" * len(user_ids))
+            row = con.execute(
+                "SELECT media_type, media_id, position_secs, duration_secs, "
+                "state, device_name, updated_at, heartbeat_at "
+                f"FROM playback_handoff WHERE user_id IN ({marks}) "
+                "ORDER BY updated_at DESC LIMIT 1", user_ids).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return None
+    if not row:
+        return None
+    return {"media_type": row[0], "media_id": row[1],
+            "position_secs": row[2], "duration_secs": row[3],
+            "state": row[4], "device_name": row[5],
+            "updated_at": row[6], "heartbeat_at": row[7],
+            "age_secs": _age_secs(row[6])}
+
+
+# Only these Reel paths may pass through the dashboard proxy -- it must
+# never become a general Reel API for whoever can reach the tailnet port.
+_REEL_PROXY_OK = re.compile(
+    r"^/api/(stream/(movie|episode)/[^/]+(/file|/transcode)?"
+    r"|stream/transcode/[^/]+/[^/]+"
+    r"|watch/(movie|episode)/[^/]+"
+    r"|handoff/(claim|heartbeat|ack-return))$")
+
+
 # ------------------------------------------------------------------- theme
 # Palettes mirror dotfiles/config/themes via platform ThemePalette.kt
 # (background/foreground/muted/accent/red roles). Current theme name comes
@@ -987,6 +1154,37 @@ button.ctl:active{transform:scale(.93);background:color-mix(in srgb,var(--ink) 1
 button.ctl.main{width:148px;height:148px;background:var(--ink);color:var(--bg);border:0;box-shadow:0 18px 44px rgba(0,0,0,.45)}
 button.ctl.main svg{width:58px;height:58px}
 body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
+.dot.alert{background:var(--amber);box-shadow:0 0 0 5px rgba(251,191,36,.25)}
+.watch-in{display:flex;gap:4vw;align-items:center;width:100%}
+.watch-poster{flex:0 0 auto;height:min(72vh,44vw);aspect-ratio:2/3;object-fit:cover;border-radius:24px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.watch-meta{flex:1;min-width:0}
+.watch-title{font-size:clamp(40px,4.4vw,72px);font-weight:800;letter-spacing:-.03em;line-height:1.08;margin-top:1.4vh}
+.watch-sub{color:var(--mut);font-size:clamp(20px,2.3vw,32px);margin:1vh 0 3vh}
+button.watch-here{min-height:84px;border:0;border-radius:24px;background:var(--ink);color:var(--bg);font-size:clamp(24px,2.6vw,36px);font-weight:800;padding:18px 44px;cursor:pointer;margin-top:3vh}
+button.watch-here:active{transform:scale(.97)}
+#handoff{position:fixed;top:3vh;left:50%;transform:translate(-50%,-160%);z-index:15;background:rgba(10,14,24,.94);border:1px solid var(--amber);border-radius:24px;padding:18px 26px;display:flex;gap:24px;align-items:center;transition:transform .45s ease;max-width:92vw;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+#handoff.show{transform:translate(-50%,0)}
+#handoff>div{min-width:0}
+#handoff .h-title{font-size:26px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50vw}
+#handoff .h-sub{color:var(--mut);font-size:19px}
+#handoff button{border:0;border-radius:16px;padding:14px 26px;font-size:23px;font-weight:800;cursor:pointer;white-space:nowrap}
+#handoff .h-watch{background:var(--ink);color:#0b0b0c}
+#handoff .h-dismiss{background:transparent;color:var(--mut);border:1px solid var(--line)}
+#player{position:fixed;inset:0;z-index:20;background:#000;display:none}
+#player.open{display:block}
+#player video{width:100%;height:100%;object-fit:contain;background:#000}
+#p-status{position:absolute;top:4vh;left:0;right:0;text-align:center;color:#fff;font-size:28px;font-weight:700;text-shadow:0 2px 12px #000;pointer-events:none}
+#p-controls{position:absolute;left:0;right:0;bottom:0;padding:2vh 4vw 3.5vh;background:linear-gradient(to top,rgba(0,0,0,.85),transparent);transition:opacity .3s ease}
+#p-controls.hidden{opacity:0;pointer-events:none}
+#p-title{color:#fff;font-size:30px;font-weight:800;margin-bottom:1vh;text-shadow:0 2px 10px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#p-seek{width:100%;height:44px;accent-color:#fff;cursor:pointer}
+#p-row{display:flex;align-items:center;gap:26px}
+#p-time{color:#fff;font-size:24px;font-variant-numeric:tabular-nums;min-width:230px}
+#p-row .spacer{flex:1}
+button.pctl{min-width:96px;height:84px;border-radius:22px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.10);color:#fff;font-size:26px;font-weight:800;cursor:pointer;padding:0 22px;display:flex;align-items:center;justify-content:center}
+button.pctl svg{width:40px;height:40px;fill:currentColor}
+button.pctl:active{transform:scale(.94);background:rgba(255,255,255,.25)}
+button.pctl.main{background:#fff;color:#000;border:0;min-width:120px}
 @media(max-aspect-ratio:1/1){.home-grid{grid-template-columns:1fr}#clock{font-size:22vw}}
 
 .list{display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:calc(100vh - 130px);touch-action:pan-x pan-y;overscroll-behavior-y:contain;padding-right:6px;scrollbar-width:thin;mask-image:linear-gradient(to bottom,#000 92%,transparent)}
@@ -1017,17 +1215,28 @@ body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 <div id="dots"></div>
 <div id="toast"></div>
 </div>
+<div id="handoff"><div><div class="h-title" id="h-title"></div><div class="h-sub" id="h-sub"></div></div><button class="h-watch" onclick="handoffWatch()">Watch here</button><button class="h-dismiss" onclick="handoffDismiss()">Dismiss</button></div>
+<div id="player"><video id="p-video" playsinline></video><div id="p-status"></div>
+<div id="p-controls"><div id="p-title"></div><input type="range" id="p-seek" min="0" max="100" step="1" value="0">
+<div id="p-row"><span id="p-time">0:00 / 0:00</span><span class="spacer"></span>
+<button class="pctl" onclick="seekBy(-10)" aria-label="Back 10 seconds">-10s</button>
+<button class="pctl main" id="p-play" onclick="togglePlay()" aria-label="Play or pause"></button>
+<button class="pctl" onclick="seekBy(30)" aria-label="Forward 30 seconds">+30s</button>
+<button class="pctl" onclick="stopWatch()" aria-label="Stop and return">Stop</button>
+</div></div></div>
+<script src="/vendor/hls.min.js"></script>
 <script>
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const deck=document.getElementById('deck');
-let idx=0,total=6,lastTouch=Date.now();
+let idx=0,total=7,lastTouch=Date.now(),watchAlert=false;
+const player={open:false,mediaType:null,id:null,title:'',duration:0,offset:0,mode:null,hls:null,saveTimer:null,tickTimer:null,ctlTimer:null,lastSaved:-1,retries:0};
 function go(i){idx=Math.max(0,Math.min(total-1,i));deck.scrollTo({left:idx*deck.clientWidth,behavior:'smooth'});paintDots();}
-function paintDots(){document.querySelectorAll('.dot').forEach((d,i)=>d.classList.toggle('active',i===idx));}
+function paintDots(){document.querySelectorAll('.dot').forEach((d,i)=>{d.classList.toggle('active',i===idx);d.classList.toggle('alert',i===3&&watchAlert&&i!==idx);});}
 deck.addEventListener('scroll',()=>{const i=Math.round(deck.scrollLeft/deck.clientWidth);if(i!==idx){idx=i;paintDots();}lastTouch=Date.now();},{passive:true});
 document.getElementById('prev').onclick=()=>go(idx-1);
 document.getElementById('next').onclick=()=>go(idx+1);
 document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')go(idx+1);if(e.key==='ArrowLeft')go(idx-1);});
-setInterval(()=>{if(Date.now()-lastTouch>180000&&idx!==0)go(0);},15000);
+setInterval(()=>{if(!player.open&&Date.now()-lastTouch>180000&&idx!==0)go(0);},15000);
 function tick(){const n=new Date();const c=document.getElementById('clock');if(!c)return;
 c.textContent=n.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}).replace(/\s?[AP]M/i,'');
 document.getElementById('date').textContent=n.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'});
@@ -1089,6 +1298,159 @@ h+=`<div class="bar echo-bar"><i id="np-fill" style="width:${pct}%"></i></div><d
 h+=`<div class="echo-btns"><button class="ctl" onclick="wcmd('prev')" aria-label="Previous">${ICO.prev}</button><button class="ctl main" id="np-play" onclick="wcmd('${m.is_playing?'pause':'play'}')" aria-label="Play or pause">${m.is_playing?ICO.pause:ICO.play}</button><button class="ctl" onclick="wcmd('next')" aria-label="Next">${ICO.next}</button></div>`;
 h+='</div></div></div>';
 return h;}
+
+// ------------------------------------------------------------- watch (Reel)
+let watchData=null,watchSig='',watchBaseline=null,lastBannerMedia=null,handledHandoff='',handoffActive=false;
+const fmtDur=v=>{if(v==null||!isFinite(v))return '';v=Math.max(0,Math.floor(v));const h=Math.floor(v/3600),m=Math.floor(v%3600/60),s=v%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s).padStart(2,'0');};
+function watchCard(d){
+if(!d)return `<div class="panel"><p class="mut">Checking Reel…</p></div>`;
+if(!d.available)return `<div class="panel">${unavail(d)}</div>`;
+if(!d.item)return `<div class="panel"><div class="big">Nothing to continue</div><p class="mut">Start something in Reel and it will show up here.</p></div>`;
+const m=d.item,pct=m.duration_secs?Math.min(100,100*m.position_secs/m.duration_secs):0;
+const status=(m.handoff_age_secs!=null&&m.handoff_age_secs<600)?'Sent to desk':m.active?'Playing in Reel now':'Continue watching';
+let h='<div class="panel"><div class="watch-in">';
+if(m.poster_url)h+=`<img class="watch-poster" src="${esc(m.poster_url)}" alt="">`;
+h+=`<div class="watch-meta"><span class="pill ${m.active?'warn':''}">${status}</span>`;
+h+=`<div class="watch-title">${esc(m.title)}</div>`;
+if(m.subtitle)h+=`<div class="watch-sub">${esc(m.subtitle)}</div>`;
+h+=`<div class="bar echo-bar"><i style="width:${pct}%"></i></div>`;
+h+=`<div class="echo-times"><span>${fmtDur(m.position_secs)}</span><span>${m.duration_secs?fmtDur(m.duration_secs):''}</span></div>`;
+h+=`<button class="watch-here" onclick="startWatch()">Watch here</button>`;
+h+='</div></div></div>';return h;}
+function renderWatch(){const sec=document.getElementById('watch-slide');if(!sec)return;
+sec.innerHTML='<div class="kicker">Watch \u00b7 Reel</div>'+watchCard(watchData);}
+function showHandoff(m,why){document.getElementById('h-title').textContent=m.title+(m.subtitle?' \u00b7 '+m.subtitle:'');
+document.getElementById('h-sub').textContent=why+' \u00b7 at '+fmtDur(m.position_secs);
+document.getElementById('handoff').classList.add('show');}
+function hideHandoff(){document.getElementById('handoff').classList.remove('show');}
+function markHandoffSeen(m){if(m&&m.desk_handoff_at)try{localStorage.setItem('deskHandoffSeen',m.desk_handoff_at);}catch(e){}
+if(m)lastBannerMedia=m.id;}
+function handoffDismiss(){markHandoffSeen(watchData&&watchData.item);hideHandoff();}
+function handoffWatch(){markHandoffSeen(watchData&&watchData.item);hideHandoff();go(3);startWatch();}
+async function handoffPost(path,body){try{await fetch('/reel'+path,{method:'POST',
+headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});}catch(e){}}
+async function pollWatch(){try{const d=await (await fetch('/api/watching')).json();watchData=d;
+const ho=d&&d.handoff;
+if(ho&&ho.state==='pending_desk'&&ho.age_secs!=null&&ho.age_secs<60){
+const key=ho.media_id+'|'+ho.updated_at;
+if(key!==handledHandoff){handledHandoff=key;hideHandoff();go(3);
+await handoffPost('/api/handoff/claim',{device_name:'desk-dashboard',position_secs:ho.position_secs});
+handoffActive=true;
+if(!(player.open&&player.id===ho.media_id))startWatch({media_type:ho.media_type,id:ho.media_id,
+title:(d.item&&d.item.id===ho.media_id)?d.item.title:'Reel',
+subtitle:(d.item&&d.item.id===ho.media_id)?d.item.subtitle:null,
+poster_url:(d.item&&d.item.id===ho.media_id)?d.item.poster_url:null,
+position_secs:ho.position_secs,duration_secs:ho.duration_secs});}}
+if(ho&&ho.state==='returning'){
+if(player.open&&player.id===ho.media_id){const pos=Math.floor(absPos());handoffActive=false;
+await stopWatch();await handoffPost('/api/handoff/ack-return',{device_name:'desk-dashboard',position_secs:pos});}
+else if(!player.open){await handoffPost('/api/handoff/ack-return',{device_name:'desk-dashboard',position_secs:ho.position_secs});}}
+if(!ho)handoffActive=false;
+const m=d&&d.available?d.item:null;
+const sig=m?[m.id,Math.floor(m.position_secs/5),m.active,m.desk_handoff_at].join('|'):(d&&d.available?'none':'unavail');
+if(sig!==watchSig){watchSig=sig;if(!player.open)renderWatch();}
+watchAlert=!!(m&&m.active&&!(player.open&&player.id===m.id));paintDots();
+if(watchBaseline===null)watchBaseline=m?m.id:'';
+if(m&&!player.open&&idx!==3){
+let seen='';try{seen=localStorage.getItem('deskHandoffSeen')||'';}catch(e){}
+if(m.desk_handoff_at&&m.handoff_age_secs!=null&&m.handoff_age_secs<600&&m.desk_handoff_at!==seen){
+showHandoff(m,'Sent to desk');}
+else if(m.active&&m.age_secs<120&&m.id!==watchBaseline&&m.id!==lastBannerMedia){
+lastBannerMedia=m.id;showHandoff(m,'Playing in Reel');}}
+}catch(e){}}
+// ---------------------------------------------------------- desk player
+const pVideo=()=>document.getElementById('p-video');
+function pStatus(t){document.getElementById('p-status').textContent=t||'';}
+function absPos(){const v=pVideo();return player.mode==='direct'?v.currentTime:player.offset+v.currentTime;}
+function pokeControls(){const c=document.getElementById('p-controls');c.classList.remove('hidden');
+clearTimeout(player.ctlTimer);player.ctlTimer=setTimeout(()=>{const v=pVideo();if(!v.paused&&v.readyState>2)c.classList.add('hidden');},4000);}
+function paintPlay(){document.getElementById('p-play').innerHTML=pVideo().paused?ICO.play:ICO.pause;}
+function tryPlay(){const v=pVideo();v.play().catch(()=>{
+// Async stream prep outlives the tap's user activation, so unmuted
+// autoplay is often blocked: start muted (always allowed), then unmute.
+v.muted=true;v.play().then(()=>setTimeout(()=>{v.muted=false;},400))
+.catch(()=>{pStatus('Tap play');pokeControls();});});}
+function playerTick(){if(!player.open)return;const pos=absPos(),dur=player.duration;
+document.getElementById('p-time').textContent=fmtDur(pos)+' / '+fmtDur(dur);
+const seek=document.getElementById('p-seek');if(dur>0&&document.activeElement!==seek){seek.max=Math.floor(dur);seek.value=Math.floor(pos);}
+paintPlay();}
+async function saveWatch(force){if(!player.open||!player.id)return;const pos=Math.floor(absPos());
+if(!isFinite(pos)||pos<0)return;if(!force&&pos===player.lastSaved)return;player.lastSaved=pos;
+try{await fetch(`/reel/api/watch/${player.mediaType}/${player.id}`,{method:'POST',keepalive:true,
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify({position_secs:pos,duration_secs:player.duration?Math.floor(player.duration):null})});
+if(handoffActive)handoffPost('/api/handoff/heartbeat',{device_name:'desk-dashboard',position_secs:pos});
+}catch(e){}}
+function teardownSource(){const v=pVideo();
+if(player.hls){try{player.hls.destroy();}catch(e){}player.hls=null;}
+v.removeAttribute('src');try{v.load();}catch(e){}}
+async function startTranscodeAt(absStart){const v=pVideo();player.mode='hls';player.offset=absStart;player.retries=0;
+pStatus('Preparing stream…');teardownSource();
+let info;try{const r=await fetch(`/reel/api/stream/${player.mediaType}/${player.id}/transcode`,
+{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start_secs:absStart})});
+if(!r.ok)throw new Error('HTTP '+r.status);info=await r.json();}
+catch(e){pStatus('Could not start stream ('+e.message+')');return;}
+const url='/reel'+info.playlist_url;
+// Native HLS on Android Chrome/WebView dies on Reel's growing transcode
+// playlists (see Reel useHlsSource.ts) -- hls.js/MSE whenever available,
+// native only as the no-MSE fallback.
+if(window.Hls&&Hls.isSupported()){const hls=new Hls({manifestLoadingTimeOut:60000,fragLoadingTimeOut:60000,maxBufferLength:30});
+player.hls=hls;
+hls.on(Hls.Events.MANIFEST_PARSED,()=>{pStatus('');tryPlay();});
+hls.on(Hls.Events.ERROR,(_e,data)=>{if(!data.fatal)return;
+if(data.type===Hls.ErrorTypes.NETWORK_ERROR&&player.retries<4){player.retries++;setTimeout(()=>hls.startLoad(),1000*player.retries);}
+else if(data.type===Hls.ErrorTypes.MEDIA_ERROR&&player.retries<4){player.retries++;hls.recoverMediaError();}
+else pStatus('Playback failed ('+data.details+')');});
+hls.loadSource(url);hls.attachMedia(v);}
+else if(v.canPlayType('application/vnd.apple.mpegurl')){v.src=url;pStatus('');tryPlay();}
+else pStatus('HLS not supported in this WebView');}
+async function startWatch(override){const m=override||(watchData&&watchData.item);if(!m)return;
+hideHandoff();player.open=true;player.mediaType=m.media_type;player.id=m.id;
+player.title=m.title+(m.subtitle?' \u00b7 '+m.subtitle:'');player.duration=m.duration_secs||0;
+player.lastSaved=-1;document.getElementById('player').classList.add('open');
+document.getElementById('p-title').textContent=player.title;pStatus('Loading…');pokeControls();
+if(m.poster_url)pVideo().poster=m.poster_url;else pVideo().removeAttribute('poster');
+clearInterval(player.saveTimer);clearInterval(player.tickTimer);
+player.saveTimer=setInterval(()=>{if(!pVideo().paused)saveWatch(false);},10000);
+player.tickTimer=setInterval(playerTick,500);
+let info=null;try{const r=await fetch(`/reel/api/stream/${m.media_type}/${m.id}`);
+if(r.ok)info=await r.json();}catch(e){}
+if(info&&info.duration_secs)player.duration=info.duration_secs;
+const start=Math.max(0,m.position_secs||0);
+if(info&&info.direct_play){player.mode='direct';player.offset=0;teardownSource();const v=pVideo();
+v.src=`/reel/api/stream/${m.media_type}/${m.id}/file`;
+v.addEventListener('loadedmetadata',function once(){v.removeEventListener('loadedmetadata',once);
+if(start>5&&(!player.duration||start<player.duration-10))v.currentTime=start;pStatus('');tryPlay();});}
+else await startTranscodeAt(start);
+playerTick();}
+function togglePlay(){const v=pVideo();pokeControls();
+if(v.paused){v.play().catch(()=>{});}else{v.pause();saveWatch(true);}setTimeout(paintPlay,60);}
+function seekToAbs(target){if(!player.open)return;target=Math.max(0,player.duration?Math.min(target,player.duration-2):target);
+pokeControls();const v=pVideo();
+if(player.mode==='direct'){v.currentTime=target;saveWatch(true);return;}
+const rel=target-player.offset;let bufferedEnd=0;
+try{if(v.buffered.length)bufferedEnd=v.buffered.end(v.buffered.length-1);}catch(e){}
+if(rel>=0&&rel<=bufferedEnd+1){v.currentTime=rel;saveWatch(true);}
+else{saveWatch(true);startTranscodeAt(target);}}
+function seekBy(d){seekToAbs(absPos()+d);}
+async function stopWatch(){if(!player.open)return;await saveWatch(true);
+const v=pVideo();v.pause();teardownSource();
+clearInterval(player.saveTimer);clearInterval(player.tickTimer);
+player.open=false;document.getElementById('player').classList.remove('open');
+watchSig='';pollWatch();load();}
+document.addEventListener('DOMContentLoaded',()=>{
+const v=pVideo();
+v.addEventListener('click',()=>{pokeControls();togglePlay();});
+v.addEventListener('pause',()=>{paintPlay();pokeControls();});
+v.addEventListener('play',()=>{paintPlay();pokeControls();});
+v.addEventListener('ended',()=>{saveWatch(true);pStatus('Finished');pokeControls();});
+v.addEventListener('error',()=>{if(player.open&&player.mode==='direct')pStatus('Playback error');});
+const seek=document.getElementById('p-seek');
+seek.addEventListener('change',()=>seekToAbs(parseFloat(seek.value)));
+document.getElementById('player').addEventListener('touchstart',pokeControls,{passive:true});
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveWatch(true);});
+
 let npSig='',npPos=0,npDur=0,npPlaying=false,npAt=0,npEtag='';
 const mmss=v=>v==null?'':Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
 function npTick(){const f=document.getElementById('np-fill'),p=document.getElementById('np-pos');if(!f||!p)return;
@@ -1125,7 +1487,7 @@ async function undoTask(uid){document.getElementById('toast').classList.remove('
 try{await fetch('/api/tasks/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});}catch(e){}
 load();}
 const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="kicker">${kicker}</div><div class="panel">${inner}</div></section>`;
-async function load(){try{const d=await (await fetch('/api/data')).json();
+async function load(){if(player.open)return;try{const d=await (await fetch('/api/data')).json();
 const keep=idx;const tops=[...deck.querySelectorAll('.list')].map(l=>l.scrollTop);
 if(d.theme){const r=document.documentElement.style,t=d.theme;
 r.setProperty('--bg',t.bg);r.setProperty('--ink',t.fg);r.setProperty('--mut',t.muted);
@@ -1135,6 +1497,7 @@ deck.innerHTML=
 `<section class="slide cyan"><div class="home-grid"><div><div id="clock">--:--</div><div id="date"></div></div><div class="panel"><div class="kicker">Weather</div>${weather(d.weather)}</div></div></section>`+
 slide('teal','Bedroom',home(d.home))+
 `<section class="slide cyan" id="np-slide"><div class="kicker">Now playing \u00b7 Weave</div>${media(d.weave)}</section>`+
+`<section class="slide violet" id="watch-slide"><div class="kicker">Watch \u00b7 Reel</div>${watchCard(watchData)}</section>`+
 slide('violet','Up next \u00b7 Nextcloud',calendar(d.calendar))+
 slide('amber','Tasks',tasks(d.tasks))+
 slide('violet','Server',server(d.server));
@@ -1145,7 +1508,7 @@ tick();npSig='';npRender(d.weave);deck.querySelectorAll('.list').forEach((l,i)=>
 }catch(e){deck.innerHTML='<section class="slide"><div class="big">Error</div><p class="mut">'+esc(e.message)+'</p></section>';}}
 
 // native nested scrolling: browser direction-locks list (pan-y) vs deck (pan-x)
-load();setInterval(load,30000);setInterval(pollNP,2500);setInterval(npTick,1000);
+load();pollWatch();setInterval(load,30000);setInterval(pollNP,2500);setInterval(npTick,1000);setInterval(pollWatch,2000);
 </script></body></html>
 """
 
@@ -1166,6 +1529,61 @@ class Handler(BaseHTTPRequestHandler):
         if b:
             self.wfile.write(b)
 
+
+    def _reel_proxy(self, method, body=None):
+        """Stream an allowlisted Reel path through, adding the internal
+        secret server-side. Range/If-Range pass through for direct-play
+        seeking; HLS segment names in the playlist are bare, so they
+        resolve relative to /reel/... and come back through here."""
+        parsed = urllib.parse.urlsplit(self.path)
+        reel_path = parsed.path[len("/reel"):]
+        if not REEL_SECRET:
+            return self._send('{"error":"reel not configured"}',
+                              "application/json", 503)
+        if not _REEL_PROXY_OK.match(reel_path):
+            return self._send('{"error":"not found"}', "application/json", 404)
+        target = urllib.parse.urlsplit(REEL_URL)
+        headers = {"x-internal-secret": REEL_SECRET,
+                   "User-Agent": "desk-dashboard/1.0"}
+        for name in ("Range", "If-Range", "Accept"):
+            if self.headers.get(name):
+                headers[name] = self.headers[name]
+        if body is not None:
+            headers["Content-Type"] = self.headers.get(
+                "Content-Type", "application/json")
+            headers["Content-Length"] = str(len(body))
+        conn = http.client.HTTPConnection(
+            target.hostname, target.port or 80, timeout=60)
+        try:
+            path = reel_path + (("?" + parsed.query) if parsed.query else "")
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            self.send_response(resp.status)
+            for name in ("Content-Type", "Content-Length", "Content-Range",
+                         "Accept-Ranges"):
+                value = resp.getheader(name)
+                if value:
+                    self.send_header(name, value)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if method != "HEAD":
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # kiosk seeked/stopped mid-stream; nothing to report
+        except Exception as e:
+            try:
+                return self._send(
+                    json.dumps({"error": f"Reel unreachable ({type(e).__name__})"}),
+                    "application/json", 502)
+            except Exception:
+                pass
+        finally:
+            conn.close()
+
     def do_GET(self):
         if self.path in ("/", "/index.html"):
             return self._send(PAGE, "text/html; charset=utf-8")
@@ -1176,6 +1594,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(b"", "application/json", 304, {"ETag": etag})
             return self._send(json.dumps(data), "application/json",
                               headers={"ETag": etag})
+        if self.path.split("?")[0] == "/api/watching":
+            return self._send(json.dumps(get_watching()), "application/json")
+        if self.path == "/vendor/hls.min.js":
+            try:
+                with open(HLS_JS, "rb") as f:
+                    return self._send(f.read(), "application/javascript")
+            except OSError:
+                return self._send('{"error":"hls.js not vendored"}',
+                                  "application/json", 404)
+        if self.path.startswith("/reel/"):
+            return self._reel_proxy("GET")
         if self.path == "/healthz":
             return self._send('{"ok":true}', "application/json")
         if self.path == "/api/data":
@@ -1189,8 +1618,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(json.dumps(data), "application/json")
         return self._send('{"error":"not found"}', "application/json", 404)
 
+    def do_HEAD(self):
+        if self.path.startswith("/reel/"):
+            return self._reel_proxy("HEAD")
+        return self._send(b"", "application/json", 404)
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
+        if self.path.startswith("/reel/"):
+            return self._reel_proxy("POST", self.rfile.read(length) if length else b"")
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
         except Exception:
