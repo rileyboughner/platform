@@ -858,12 +858,131 @@ def set_task_completed(uid, completed):
 
 
 # ------------------------------------------------------------------- weave
+# Long-form presence inference fallback state: when Weave has no
+# longform_presence row (older client), book_progress heartbeats every
+# 10s while playing are the only signal, so remember the last row seen
+# to tell an advancing position (playing) from a pause save (same spot).
+_lf_seen = {}
+_lf_lock = threading.Lock()
+
+
+def _utc_age(updated):
+    """Seconds since a Weave UTC 'YYYY-MM-DD HH:MM:SS' stamp, or None."""
+    if not updated:
+        return None
+    try:
+        upd = datetime.strptime(updated, "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return max(0.0, (datetime.now(timezone.utc) - upd).total_seconds())
+
+
+def _longform_playing(con):
+    """Latest podcast/audiobook session for WEAVE_USER, or None.
+
+    Primary source is longform_presence (reported by the web player on
+    play/pause/seek + 10s heartbeat while playing; active=0 on close).
+    Fallback is the freshest book_progress row with playing inferred
+    from position advancing between heartbeats. Cover art: remote URL
+    directly, local cover via this dashboard's secret-adding proxy.
+    """
+    row = None
+    try:
+        row = con.execute(
+            "SELECT p.item_id,p.file_id,p.position_secs,p.is_playing,"
+            "p.active,p.speed,p.updated_at,i.kind,i.title,i.author,"
+            "i.cover_path,i.cover_remote_url,f.title,f.duration_secs "
+            "FROM longform_presence p JOIN users u ON u.id=p.user_id "
+            "JOIN book_items i ON i.id=p.item_id "
+            "LEFT JOIN book_files f ON f.id=p.file_id "
+            "WHERE u.username=? AND p.active=1", (WEAVE_USER,)).fetchone()
+    except sqlite3.Error:
+        row = None  # presence table not migrated yet
+    if row:
+        (item_id, file_id, pos, is_playing, _active, speed, updated,
+         kind, item_title, author, cover_path, cover_remote,
+         file_title, file_dur) = row
+        age = _utc_age(updated)
+        # Heartbeat is 10s while playing; a row claiming playing but
+        # silent >30s is a client that died mid-play. A paused session
+        # left open >2h is not "now playing" either (the Weave command
+        # router uses the same 2h bound for lf_* commands).
+        if age is not None and age > 2 * 3600 and not is_playing:
+            return None
+        playing = bool(is_playing) and (age is None or age <= 30)
+        if playing and pos is not None and age:
+            pos = pos + age * (speed or 1.0)
+            if file_dur:
+                pos = min(pos, file_dur)
+        return _longform_dict(kind, item_id, item_title, author,
+                              file_title, cover_path, cover_remote,
+                              playing, pos, file_dur, updated)
+    try:
+        row = con.execute(
+            "SELECT bp.item_id,bp.file_id,bp.position_secs,bp.updated_at,"
+            "i.kind,i.title,i.author,i.cover_path,i.cover_remote_url,"
+            "f.title,f.duration_secs "
+            "FROM book_progress bp JOIN users u ON u.id=bp.user_id "
+            "JOIN book_items i ON i.id=bp.item_id "
+            "LEFT JOIN book_files f ON f.id=bp.file_id "
+            "WHERE u.username=? AND i.kind IN ('podcast','audiobook') "
+            "AND bp.finished=0 "
+            "ORDER BY bp.updated_at DESC LIMIT 1", (WEAVE_USER,)).fetchone()
+    except sqlite3.Error:
+        return None  # books tables not migrated yet
+    if not row:
+        return None
+    (item_id, file_id, pos, updated, kind, item_title, author,
+     cover_path, cover_remote, file_title, file_dur) = row
+    age = _utc_age(updated)
+    key = (item_id, file_id)
+    with _lf_lock:
+        prev = _lf_seen.get("row")
+        if prev and prev[0] == key and prev[2] != updated:
+            # New heartbeat: advancing position = playing; same/rewound
+            # spot = pause or seek save.
+            playing = pos is not None and prev[1] is not None and pos > prev[1] + 2
+        elif prev and prev[0] == key:
+            playing = prev[3]
+        else:
+            # First sight: assume a fresh row is a live heartbeat; the
+            # age bound below flips it to paused if no next heartbeat
+            # lands, and an advancing one confirms it.
+            playing = age is not None and age <= 15
+        _lf_seen["row"] = (key, pos, updated, playing)
+    playing = playing and (age is None or age <= 25)
+    if playing and pos is not None and age:
+        pos = min(pos + age, file_dur) if file_dur else pos + age
+    return _longform_dict(kind, item_id, item_title, author, file_title,
+                          cover_path, cover_remote, playing, pos,
+                          file_dur, updated)
+
+
+def _longform_dict(kind, item_id, item_title, author, file_title,
+                   cover_path, cover_remote, playing, pos, dur, updated):
+    artwork = cover_remote or (
+        f"/api/weave/cover/{item_id}" if cover_path else None)
+    if kind == "podcast":
+        # Episode title up front, show name under it.
+        title, artist, album = file_title or item_title, item_title, author
+    else:
+        title, artist = item_title, author
+        album = file_title if file_title and file_title != item_title else None
+    return {"kind": kind, "title": title, "artist": artist, "album": album,
+            "artwork_url": artwork, "is_playing": bool(playing),
+            "position_secs": pos, "duration_secs": dur,
+            "updated_at": updated}
+
+
 def fetch_weave():
-    """Now playing from Weave playback_state (read-only SQLite mount).
+    """Now playing from Weave (read-only SQLite mount): music
+    playback_state vs long-form podcast/audiobook presence/progress,
+    whichever is actually playing, else whichever was touched last.
 
     Weave's /api/playback needs Riley's session token; reading the DB
-    read-only avoids minting/storing credentials. Uncached: one indexed
-    row read is sub-ms, and the now-playing card polls every 1s.
+    read-only avoids minting/storing credentials. Uncached: indexed
+    row reads are sub-ms, and the now-playing card polls every 1s.
     Position is extrapolated from updated_at (UTC) while playing so the
     progress bar is current between Weave's own state writes.
     """
@@ -875,28 +994,36 @@ def fetch_weave():
                 "p.is_playing,p.position_secs,p.duration_secs,p.updated_at "
                 "FROM playback_state p JOIN users u ON u.id=p.user_id "
                 "WHERE u.username=?", (WEAVE_USER,)).fetchone()
+            longform = _longform_playing(con)
         finally:
             con.close()
     except Exception as e:
         return unavailable(f"Weave database unreachable ({type(e).__name__})")
-    if not row:
-        return {"available": True, "playing": None}
-    title, artist, album, artwork, is_playing, pos, dur, updated = row
-    if is_playing and pos is not None and updated:
-        try:
-            upd = datetime.strptime(updated, "%Y-%m-%d %H:%M:%S").replace(
-                tzinfo=timezone.utc)
-            pos = pos + max(0.0, (datetime.now(timezone.utc) - upd).total_seconds())
-            if dur:
-                pos = min(pos, dur)
-        except ValueError:
-            pass
-    return {"available": True, "playing": {
-        "title": title, "artist": artist, "album": album,
-        "artwork_url": artwork, "is_playing": bool(is_playing),
-        "position_secs": pos, "duration_secs": dur,
-        "updated_at": updated}}
-
+    music = None
+    if row:
+        title, artist, album, artwork, is_playing, pos, dur, updated = row
+        age = _utc_age(updated)
+        # Music heartbeat is 5s while playing; is_playing with a stale
+        # stamp is a device that closed without pausing.
+        playing = bool(is_playing) and (age is None or age <= 30)
+        if playing and pos is not None and age:
+            pos = min(pos + age, dur) if dur else pos + age
+        music = {"kind": "music", "title": title, "artist": artist,
+                 "album": album, "artwork_url": artwork,
+                 "is_playing": playing, "position_secs": pos,
+                 "duration_secs": dur, "updated_at": updated}
+    if music and longform:
+        # Playing beats paused; otherwise freshest activity wins, so a
+        # just-paused podcast stays on the card (resumable) until music
+        # is touched again, and vice versa.
+        if longform["is_playing"] != music["is_playing"]:
+            chosen = longform if longform["is_playing"] else music
+        else:
+            chosen = (longform if (longform["updated_at"] or "")
+                      >= (music["updated_at"] or "") else music)
+    else:
+        chosen = longform or music
+    return {"available": True, "playing": chosen}
 
 def get_weave():
     return cached("weave", 2, fetch_weave)
@@ -906,13 +1033,16 @@ def now_playing_etag(data):
     """ETag over identity/state only (not extrapolated position), so an
     unchanged track 304s and the client ticks progress locally."""
     m = data.get("playing") or {}
-    key = json.dumps([data.get("available"), m.get("title"), m.get("artist"),
-                      m.get("artwork_url"), m.get("is_playing"),
-                      m.get("updated_at")], default=str)
+    key = json.dumps([data.get("available"), m.get("kind"), m.get("title"),
+                      m.get("artist"), m.get("album"), m.get("artwork_url"),
+                      m.get("is_playing"), m.get("updated_at")], default=str)
     return '"' + hashlib.sha1(key.encode()).hexdigest() + '"'
 
 def weave_command(command):
-    if command not in ("play", "pause", "next", "prev"):
+    # lf_* steer the long-form (podcast/audiobook) player; Weave routes
+    # them to the presence device and the music queue ignores them.
+    if command not in ("play", "pause", "next", "prev",
+                       "lf_play", "lf_pause", "lf_back", "lf_forward"):
         return 400, {"error": "unknown command"}
     if not WEAVE_SECRET:
         return 503, {"error": "Weave control not configured"}
@@ -1679,15 +1809,15 @@ return h;}
 const ICO={play:'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',pause:'<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',prev:'<svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>',next:'<svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>'};
 function media(d){if(!d.available)return unavail(d);
 if(!d.playing)return `<div class="big">Nothing playing</div><p class="mut">Weave has no playback yet.</p>`;
-const m=d.playing;const mm=s=>s==null?'':Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+const m=d.playing;const mm=s=>{if(s==null)return '';s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600);return (h?h+':'+String(Math.floor(s%3600/60)).padStart(2,'0'):Math.floor(s/60))+':'+String(s%60).padStart(2,'0');};const lf=m.kind==='podcast'||m.kind==='audiobook';const kindLabel=m.kind==='podcast'?'Podcast':m.kind==='audiobook'?'Audiobook':'Weave';
 const pct=m.duration_secs?Math.min(100,100*m.position_secs/m.duration_secs):0;
 const art=m.artwork_url?esc(m.artwork_url):'';
 let h='<div class="echo">';
 h+='<div class="echo-in">';
 if(art)h+=`<img class="echo-art" src="${art}" alt="">`;
 h+=`<div class="echo-meta"><div class="echo-title">${esc(m.title)}</div><div class="echo-artist">${esc([m.artist,m.album].filter(Boolean).join(' \u00b7 '))}</div>`;
-h+=`<div class="bar echo-bar"><i id="np-fill" style="width:${pct}%"></i></div><div class="echo-times"><span id="np-pos">${mm(m.position_secs)}</span><span>${m.is_playing?'Playing':'Paused'} \u00b7 Weave</span><span>${mm(m.duration_secs)}</span></div>`;
-h+=`<div class="echo-btns"><button class="ctl" onclick="wcmd('prev')" aria-label="Previous">${ICO.prev}</button><button class="ctl main" id="np-play" onclick="wcmd('${m.is_playing?'pause':'play'}')" aria-label="Play or pause">${m.is_playing?ICO.pause:ICO.play}</button><button class="ctl" onclick="wcmd('next')" aria-label="Next">${ICO.next}</button></div>`;
+h+=`<div class="bar echo-bar"><i id="np-fill" style="width:${pct}%"></i></div><div class="echo-times"><span id="np-pos">${mm(m.position_secs)}</span><span>${m.is_playing?'Playing':'Paused'} \u00b7 ${kindLabel}</span><span>${mm(m.duration_secs)}</span></div>`;
+h+=lf?`<div class="echo-btns"><button class="ctl" onclick="wcmd('lf_back')" aria-label="Back 15 seconds">${ICO.prev}</button><button class="ctl main" id="np-play" onclick="wcmd('${m.is_playing?'lf_pause':'lf_play'}')" aria-label="Play or pause">${m.is_playing?ICO.pause:ICO.play}</button><button class="ctl" onclick="wcmd('lf_forward')" aria-label="Forward 30 seconds">${ICO.next}</button></div>`:`<div class="echo-btns"><button class="ctl" onclick="wcmd('prev')" aria-label="Previous">${ICO.prev}</button><button class="ctl main" id="np-play" onclick="wcmd('${m.is_playing?'pause':'play'}')" aria-label="Play or pause">${m.is_playing?ICO.pause:ICO.play}</button><button class="ctl" onclick="wcmd('next')" aria-label="Next">${ICO.next}</button></div>`;
 h+='</div></div></div>';
 return h;}
 
@@ -1928,21 +2058,23 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)saveWatch(t
 window.addEventListener('pagehide',()=>{saveWatch(true);});
 
 let returningHandled=false;
-let npSig='',npPos=0,npDur=0,npPlaying=false,npAt=0,npEtag='';
-const mmss=v=>v==null?'':Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
+let npSig='',npPos=0,npDur=0,npPlaying=false,npAt=0,npEtag='',npKind='music';
+const mmss=v=>{if(v==null)return '';v=Math.max(0,Math.floor(v));const h=Math.floor(v/3600);return (h?h+':'+String(Math.floor(v%3600/60)).padStart(2,'0'):Math.floor(v/60))+':'+String(v%60).padStart(2,'0');};
 function npTick(){const f=document.getElementById('np-fill'),p=document.getElementById('np-pos');if(!f||!p)return;
 let pos=npPos+(npPlaying?(Date.now()-npAt)/1000:0);if(npDur)pos=Math.min(pos,npDur);
 f.style.width=(npDur?100*pos/npDur:0)+'%';p.textContent=mmss(pos);}
 function npRender(d){const sec=document.getElementById('np-slide');if(!sec||!d)return;
-const sig=d.available&&d.playing?[d.playing.title,d.playing.artist,d.playing.artwork_url,d.playing.is_playing].join('|'):(d.available?'none':'unavail');
-if(d.playing){npPos=d.playing.position_secs||0;npDur=d.playing.duration_secs||0;npPlaying=!!d.playing.is_playing;npAt=Date.now();}
+const sig=d.available&&d.playing?[d.playing.kind,d.playing.title,d.playing.artist,d.playing.album,d.playing.artwork_url,d.playing.is_playing].join('|'):(d.available?'none':'unavail');
+if(d.playing){npPos=d.playing.position_secs||0;npDur=d.playing.duration_secs||0;npPlaying=!!d.playing.is_playing;npAt=Date.now();npKind=d.playing.kind||'music';}
 if(sig!==npSig){npSig=sig;sec.innerHTML=media(d);}
 npTick();}
 let pollNPBusy=false;
 async function pollNP(){if(pollNPBusy)return;pollNPBusy=true;try{const r=await fetch('/api/now-playing',{headers:npEtag?{'If-None-Match':npEtag}:{}});
 if(r.status===304){npTick();return;}npEtag=r.headers.get('ETag')||npEtag;npRender(await r.json());}catch(e){}finally{pollNPBusy=false;}}
-async function wcmd(c){if(c==='play'||c==='pause'){npPos=npPos+(npPlaying?(Date.now()-npAt)/1000:0);npAt=Date.now();npPlaying=(c==='play');
-const b=document.getElementById('np-play');if(b){b.innerHTML=npPlaying?ICO.pause:ICO.play;b.setAttribute('onclick',`wcmd('${npPlaying?'pause':'play'}')`);}}
+async function wcmd(c){const lf=npKind==='podcast'||npKind==='audiobook';
+if(c==='lf_back'||c==='lf_forward'){npPos=Math.max(0,npPos+(npPlaying?(Date.now()-npAt)/1000:0)+(c==='lf_back'?-15:30));npAt=Date.now();npTick();}
+if(c==='play'||c==='pause'||c==='lf_play'||c==='lf_pause'){npPos=npPos+(npPlaying?(Date.now()-npAt)/1000:0);npAt=Date.now();npPlaying=(c==='play'||c==='lf_play');
+const b=document.getElementById('np-play');if(b){b.innerHTML=npPlaying?ICO.pause:ICO.play;b.setAttribute('onclick',`wcmd('${lf?(npPlaying?'lf_pause':'lf_play'):(npPlaying?'pause':'play')}')`);}}
 try{await fetch('/api/weave/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});}catch(e){}
 setTimeout(pollNP,350);setTimeout(pollNP,1200);}
 async function toggle(id){try{await fetch('/api/ha/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entity_id:id})});}catch(e){}
@@ -2130,9 +2262,37 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
+    def _weave_cover(self, item_id):
+        """Proxy long-form cover art from Weave with the internal secret
+        added server-side (local covers need auth the S22 must not hold;
+        remote covers are linked directly and never come through here)."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", item_id or ""):
+            return self._send('{"error":"bad id"}', "application/json", 400)
+        if not WEAVE_SECRET:
+            return self._send('{"error":"Weave control not configured"}',
+                              "application/json", 503)
+        req = urllib.request.Request(
+            f"{WEAVE_URL}/api/books/cover/internal/{item_id}")
+        req.add_header("User-Agent", "desk-dashboard/1.0")
+        req.add_header("x-internal-secret", WEAVE_SECRET)
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                body = resp.read()
+                ctype = resp.headers.get_content_type() or "image/jpeg"
+        except urllib.error.HTTPError as e:
+            return self._send(json.dumps({"error": f"Weave cover HTTP {e.code}"}),
+                              "application/json", 502)
+        except Exception as e:
+            return self._send(
+                json.dumps({"error": f"Weave unreachable ({type(e).__name__})"}),
+                "application/json", 502)
+        return self._send(body, ctype)
+
     def do_GET(self):
         if self.path in ("/", "/index.html"):
             return self._send(PAGE, "text/html; charset=utf-8")
+        if self.path.startswith("/api/weave/cover/"):
+            return self._weave_cover(self.path.rsplit("/", 1)[-1])
         if self.path.split("?")[0] == "/api/now-playing":
             data = fetch_weave()
             etag = now_playing_etag(data)

@@ -36,6 +36,21 @@ pixel-shift every minute, dim red night mode 20:00–05:00 (AMOLED burn-in).
 
 Run: `docker compose up -d` in this folder (needs `.env` with `HA_TOKEN=`).
 
+- Now Playing card: Weave music (`playback_state`) and long-form
+  podcast/audiobook playback, whichever is actually playing (else
+  freshest activity, so a just-paused podcast stays resumable on the
+  card). Long-form state comes from `longform_presence` in the Weave
+  DB (web player reports device/item/file/position/is_playing/speed
+  on play/pause/seek + 10s heartbeat, `active=0` on close; weave
+  `longform.rs`, migration 0029), falling back to inferring playing
+  from advancing `book_progress` heartbeats for older clients.
+  Podcast shows episode title + show, audiobook shows book + author
+  (+ chapter/file), art is the remote cover or local cover proxied
+  via `GET /api/weave/cover/<id>` (internal secret added server-side).
+  Controls: music prev/play-pause/next as before; long-form
+  back-15/play-pause/forward-30 sent as `lf_*` commands through
+  Weave's internal command endpoint, routed to the presence device
+  (music queue on that device ignores `lf_*`).
 - Watch card (7th card, after Now Playing): latest Reel watch_state
   across Riley's accounts (`admin,rileyboughner` — he watches as admin)
   read from the read-only Reel DB mount, polled every 800ms (claim/banner/watch-card freshness; now-playing polls 1s with ETag 304s). Active

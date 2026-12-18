@@ -32,6 +32,9 @@ spec:
             - {name: HA_URL, value: "http://127.0.0.1:8123"}
             - {name: NEXTCLOUD_URL, value: "http://127.0.0.1:8080"}
             - {name: REEL_URL, value: "http://127.0.0.1:4546"}
+            # Weave internal command/cover endpoints (now-playing controls);
+            # app.py default is the old Docker container name, unresolvable here.
+            - {name: WEAVE_URL, value: "http://127.0.0.1:4545"}
             - {name: KUBECONFIG, value: /kube/k3s.yaml}
             - {name: K8S_API_SERVER, value: "https://192.168.1.2:6443"}
             - {name: JOBS_STATE, value: /data/jobs/state.json}
