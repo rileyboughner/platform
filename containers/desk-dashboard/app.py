@@ -1214,7 +1214,6 @@ button.toggle:disabled{opacity:.35;cursor:default}
 .edge{position:fixed;top:0;bottom:0;width:4vw;z-index:4;background:transparent;border:0;padding:0}
 #prev{left:0}#next{right:0}
 .echo{position:relative;flex:1;display:flex;align-items:center;min-height:0}
-.echo-bg{position:absolute;inset:0;transform:scale(1.18);z-index:-1;background-size:cover;background-position:center;filter:blur(60px) brightness(.4) saturate(1.3)}
 .echo-in{position:relative;display:flex;gap:4vw;align-items:center;width:100%;padding:0}
 .echo-art{flex:0 0 auto;width:min(84vh,45vw);height:min(84vh,45vw);object-fit:cover;transform:scale(1.36);clip-path:inset(13.5% round 28px);border-radius:28px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
 .echo-meta{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
@@ -1438,7 +1437,6 @@ const m=d.playing;const mm=s=>s==null?'':Math.floor(s/60)+':'+String(Math.floor(
 const pct=m.duration_secs?Math.min(100,100*m.position_secs/m.duration_secs):0;
 const art=m.artwork_url?esc(m.artwork_url):'';
 let h='<div class="echo">';
-if(art)h+=`<div class="echo-bg" style="background-image:url('${art}')"></div>`;
 h+='<div class="echo-in">';
 if(art)h+=`<img class="echo-art" src="${art}" alt="">`;
 h+=`<div class="echo-meta"><div class="echo-title">${esc(m.title)}</div><div class="echo-artist">${esc([m.artist,m.album].filter(Boolean).join(' \u00b7 '))}</div>`;
@@ -1456,7 +1454,7 @@ if(!d.available)return `<div class="panel">${unavail(d)}</div>`;
 if(!d.item)return `<div class="panel"><div class="big">Nothing to continue</div><p class="mut">Start something in Reel and it will show up here.</p></div>`;
 const m=d.item,pct=m.duration_secs?Math.min(100,100*m.position_secs/m.duration_secs):0;
 const status=(m.handoff_age_secs!=null&&m.handoff_age_secs<600)?'Sent to desk':m.active?'Playing in Reel now':'Continue watching';
-let h=(m.poster_url?`<div class="echo-bg" style="background-image:url('${esc(m.poster_url)}')"></div>`:'')+'<div class="panel"><div class="watch-in">';
+let h='<div class="panel"><div class="watch-in">';
 if(m.poster_url)h+=`<img class="watch-poster" src="${esc(m.poster_url)}" alt="">`;
 h+=`<div class="watch-meta"><span class="pill ${m.active?'warn':''}">${status}</span>`;
 h+=`<div class="watch-title">${esc(m.title)}</div>`;
