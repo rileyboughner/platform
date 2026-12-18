@@ -1050,6 +1050,68 @@ def _handoff_from_db():
             "age_secs": _age_secs(row[6])}
 
 
+def get_next_episode(episode_id):
+    """Next episode after episode_id (next in season, then next season),
+    read-only from the Reel DB, for desk-player auto-advance. Returns
+    {"available": True, "item": {...}|None}; item carries a resume
+    position if that episode was already part-watched."""
+    if not episode_id:
+        return {"available": True, "item": None}
+    try:
+        con = sqlite3.connect(f"file:{REEL_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            cur = con.execute(
+                "SELECT show_id, season_number, episode_number "
+                "FROM episodes WHERE id = ?", (episode_id,)).fetchone()
+            if not cur:
+                return {"available": True, "item": None}
+            show_id, season, episode = cur
+            row = con.execute(
+                "SELECT e.id, s.title, e.season_number, e.episode_number, "
+                "e.title, e.still_path, e.duration_secs FROM episodes e "
+                "JOIN shows s ON s.id = e.show_id WHERE e.show_id = ? "
+                "AND (e.season_number > ? OR (e.season_number = ? "
+                "AND e.episode_number > ?)) "
+                "ORDER BY e.season_number, e.episode_number LIMIT 1",
+                (show_id, season, season, episode)).fetchone()
+            if not row:
+                return {"available": True, "item": None}
+            position = 0
+            try:
+                wcon = sqlite3.connect(
+                    f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
+                try:
+                    marks = ",".join("?" * len(REEL_USERS))
+                    user_ids = [r[0] for r in wcon.execute(
+                        f"SELECT id FROM users WHERE username IN ({marks})",
+                        REEL_USERS)]
+                finally:
+                    wcon.close()
+                if user_ids:
+                    marks = ",".join("?" * len(user_ids))
+                    w = con.execute(
+                        "SELECT position_secs, duration_secs FROM watch_state "
+                        f"WHERE user_id IN ({marks}) AND media_type = 'episode' "
+                        "AND media_id = ? AND watched = 0 AND position_secs > 0 "
+                        "ORDER BY updated_at DESC LIMIT 1",
+                        (*user_ids, row[0])).fetchone()
+                    if w and (not w[1] or w[0] < 0.9 * w[1]):
+                        position = w[0]
+            except Exception:
+                pass
+        finally:
+            con.close()
+    except Exception as e:
+        return unavailable(f"Reel DB unreachable ({type(e).__name__})")
+    return {"available": True, "item": {
+        "media_type": "episode", "id": row[0], "title": row[1],
+        "subtitle": f"S{row[2]:02d}E{row[3]:02d}"
+                    + (f" \u00b7 {row[4]}" if row[4] else ""),
+        "poster_url": (f"https://image.tmdb.org/t/p/w300{row[5]}"
+                       if row[5] else None),
+        "position_secs": position, "duration_secs": row[6]}}
+
+
 # Only these Reel paths may pass through the dashboard proxy -- it must
 # never become a general Reel API for whoever can reach the tailnet port.
 _REEL_PROXY_OK = re.compile(
@@ -1380,7 +1442,7 @@ if(!isFinite(pos)||pos<0)return;if(!force&&pos===player.lastSaved)return;player.
 try{await fetch(`/reel/api/watch/${player.mediaType}/${player.id}`,{method:'POST',keepalive:true,
 headers:{'Content-Type':'application/json'},
 body:JSON.stringify({position_secs:pos,duration_secs:player.duration?Math.floor(player.duration):null})});
-if(handoffActive)handoffPost('/api/handoff/heartbeat',{device_name:'desk-dashboard',position_secs:pos});
+if(handoffActive)handoffPost('/api/handoff/heartbeat',{device_name:'desk-dashboard',position_secs:pos,media_type:player.mediaType,media_id:player.id,duration_secs:player.duration?Math.floor(player.duration):null});
 }catch(e){}}
 function teardownSource(){const v=pVideo();
 if(player.hls){try{player.hls.destroy();}catch(e){}player.hls=null;}
@@ -1406,7 +1468,7 @@ hls.loadSource(url);hls.attachMedia(v);}
 else if(v.canPlayType('application/vnd.apple.mpegurl')){v.src=url;pStatus('');tryPlay();}
 else pStatus('HLS not supported in this WebView');}
 async function startWatch(override){const m=override||(watchData&&watchData.item);if(!m)return;
-hideHandoff();player.open=true;player.mediaType=m.media_type;player.id=m.id;
+hideHandoff();player.open=true;player.advancing=false;player.mediaType=m.media_type;player.id=m.id;
 player.title=m.title+(m.subtitle?' \u00b7 '+m.subtitle:'');player.duration=m.duration_secs||0;
 player.lastSaved=-1;document.getElementById('player').classList.add('open');
 document.getElementById('p-title').textContent=player.title;pStatus('Loading…');pokeControls();
@@ -1434,6 +1496,15 @@ try{if(v.buffered.length)bufferedEnd=v.buffered.end(v.buffered.length-1);}catch(
 if(rel>=0&&rel<=bufferedEnd+1){v.currentTime=rel;saveWatch(true);}
 else{saveWatch(true);startTranscodeAt(target);}}
 function seekBy(d){seekToAbs(absPos()+d);}
+// Episode ended: save final position (Reel marks >90% watched), then
+// auto-advance to the next episode (next in season, then next season)
+// and keep playing. Movies and series finales just show Finished.
+async function onEnded(){if(!player.open||player.advancing)return;player.advancing=true;
+await saveWatch(true);
+if(player.mediaType==='episode'){pStatus('Up next\\u2026');pokeControls();
+try{const d=await (await fetch('/api/next-episode?id='+encodeURIComponent(player.id))).json();
+if(player.open&&d&&d.item){await startWatch(d.item);return;}}catch(e){}}
+player.advancing=false;pStatus('Finished');pokeControls();}
 async function stopWatch(){if(!player.open)return;await saveWatch(true);
 const v=pVideo();v.pause();teardownSource();
 clearInterval(player.saveTimer);clearInterval(player.tickTimer);
@@ -1444,7 +1515,7 @@ const v=pVideo();
 v.addEventListener('click',()=>{pokeControls();togglePlay();});
 v.addEventListener('pause',()=>{paintPlay();pokeControls();});
 v.addEventListener('play',()=>{paintPlay();pokeControls();});
-v.addEventListener('ended',()=>{saveWatch(true);pStatus('Finished');pokeControls();});
+v.addEventListener('ended',()=>{onEnded();});
 v.addEventListener('error',()=>{if(player.open&&player.mode==='direct')pStatus('Playback error');});
 const seek=document.getElementById('p-seek');
 seek.addEventListener('change',()=>seekToAbs(parseFloat(seek.value)));
@@ -1597,6 +1668,11 @@ class Handler(BaseHTTPRequestHandler):
                               headers={"ETag": etag})
         if self.path.split("?")[0] == "/api/watching":
             return self._send(json.dumps(get_watching()), "application/json")
+        if self.path.split("?")[0] == "/api/next-episode":
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            return self._send(json.dumps(
+                get_next_episode((qs.get("id") or [""])[0])),
+                "application/json")
         if self.path == "/vendor/hls.min.js":
             try:
                 with open(HLS_JS, "rb") as f:

@@ -48,4 +48,7 @@ Run: `docker compose up -d` in this folder (needs `.env` with `HA_TOKEN=`).
   only) to reach `reel-reel-server-1:4533`; least exposure vs
   arr_net/docker_default. No subtitles or live TV on the desk player;
   transcode seeks outside the buffered window restart the transcode at
-  the target.
+  the target. When an episode ends the desk player saves the final
+  position (watched) and auto-advances to the next episode (next in
+  season, then next season, resuming it if part-watched) via
+  GET /api/next-episode; movies and finales show Finished.
