@@ -1,0 +1,7 @@
+[Unit]
+Description=Reconnect ADB to S22 Ultra desk dashboard (wireless debugging port changes)
+
+[Service]
+Type=oneshot
+ExecStart=/home/admin/.platform/homelab/scripts/s22-adb-reconnect.sh
+TimeoutStartSec=180

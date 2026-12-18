@@ -1,0 +1,10 @@
+[Unit]
+Description=Check S22 Ultra ADB connection every 2 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+Unit=s22-adb-reconnect.service
+
+[Install]
+WantedBy=timers.target
