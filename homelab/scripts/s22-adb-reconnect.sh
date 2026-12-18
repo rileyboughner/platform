@@ -54,6 +54,11 @@ apply_settings() {
   # Self-heal the settings that keep the dashboard reachable/awake.
   "$ADB" -s "$IP:$1" shell settings put global adb_wifi_enabled 1 >/dev/null 2>&1 || true
   "$ADB" -s "$IP:$1" shell settings put global stay_on_while_plugged_in 15 >/dev/null 2>&1 || true
+  # Fully Kiosk resets rotation to auto/portrait on every start, which
+  # squeezes the landscape dashboard into portrait (Riley, 2026-12-18:
+  # "UI got messed up"). Re-lock landscape every timer run.
+  "$ADB" -s "$IP:$1" shell settings put system accelerometer_rotation 0 >/dev/null 2>&1 || true
+  "$ADB" -s "$IP:$1" shell settings put system user_rotation 1 >/dev/null 2>&1 || true
 }
 
 try_connect() {
@@ -66,6 +71,7 @@ try_connect() {
 port="$(connected_port)"
 if [[ -n "$port" ]]; then
   save_port "$port"
+  apply_settings "$port"
   exit 0
 fi
 

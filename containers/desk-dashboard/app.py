@@ -1277,6 +1277,69 @@ button.pctl.main svg{width:56px;height:56px}
 #toast button{background:transparent;border:0;color:var(--cyan);font-size:24px;font-weight:800;cursor:pointer;padding:6px 10px}
 .empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
 #deck{touch-action:pan-x pan-y}
+
+/* S22 CSS viewport is ~823x384 landscape: fixed-px chrome must scale
+   to height or controls overflow (player Stop cut off, banner covering
+   clock, now-playing buttons over dots). */
+@media(max-height:520px){
+ .slide{padding:1.2vh 3.5vw 5vh}
+ .kicker{font-size:13px;margin-bottom:.6vh}
+ .panel{padding:1.6vh 2.2vw;border-radius:24px}
+ #clock{font-size:clamp(84px,15vw,150px)}
+ .big{font-size:clamp(44px,6vw,72px)}
+ .row{padding:.7vh 0;font-size:clamp(16px,2vw,22px)}
+ button.toggle{min-height:44px;min-width:120px;padding:8px 18px}
+ .echo-art{width:min(76vh,40vw);height:min(76vh,40vw)}
+ .echo-title{font-size:clamp(28px,3.8vw,44px);-webkit-line-clamp:2}
+ .echo-artist{font-size:clamp(17px,2.2vw,24px);margin:.8vh 0 2vh}
+ .echo-btns{gap:20px;margin-top:2vh}
+ button.ctl{width:68px;height:68px}
+ button.ctl svg{width:28px;height:28px}
+ button.ctl.main{width:92px;height:92px}
+ button.ctl.main svg{width:38px;height:38px}
+ .watch-poster{height:min(64vh,40vw)}
+ .watch-title{font-size:clamp(28px,3.8vw,44px)}
+ .watch-sub{font-size:clamp(16px,2vw,22px);margin:.6vh 0 1.6vh}
+ button.watch-here{min-height:56px;padding:12px 32px;margin-top:1.6vh;font-size:clamp(19px,2.4vw,26px)}
+ #handoff{top:1.6vh;padding:10px 16px;gap:14px;border-radius:18px;max-width:96vw}
+ #handoff .h-title{font-size:19px;max-width:44vw}
+ #handoff .h-sub{font-size:14px}
+ #handoff button{padding:9px 18px;font-size:17px;border-radius:12px}
+ #p-controls{padding:1vh 3vw 2vh}
+ #p-title{font-size:20px;margin-bottom:0}
+ #p-seek{height:28px}
+ #p-row{gap:14px}
+ #p-time{font-size:17px;min-width:0}
+ button.pctl{min-width:72px;height:56px;font-size:18px;padding:0 14px;border-radius:16px}
+ button.pctl svg{width:26px;height:26px}
+ button.pctl.main{min-width:104px;height:64px;border-radius:18px}
+ button.pctl.main svg{width:34px;height:34px}
+ #p-bigplay{width:min(30vh,124px);height:min(30vh,124px)}
+ #p-bigplay svg{width:52px;height:52px}
+ #p-status{font-size:20px;top:2.5vh}
+ .list{gap:8px;max-height:calc(100vh - 92px)}
+ .item{padding:8px 18px;gap:18px;border-radius:16px}
+ .item .t{font-size:22px}.item .s{font-size:15px}.item .when{font-size:19px}
+ .datechip{flex-basis:84px;padding-right:16px}
+ .datechip .dnum{font-size:30px}.datechip .dow{font-size:15px}
+ .check{flex-basis:42px;width:42px;height:42px}
+ #toast{font-size:18px;padding:11px 22px}
+ #toast button{font-size:18px}
+}
+/* If rotation lock is ever lost again, portrait must degrade cleanly
+   instead of squeezing the landscape layout. */
+@media(max-aspect-ratio:1/1){
+ .slide{padding:2vh 5vw 6vh}
+ .home-grid{grid-template-columns:1fr;gap:2.5vh}
+ #clock{font-size:20vw}
+ .echo-in,.watch-in{flex-direction:column;gap:2vh;text-align:center}
+ .echo-art{width:min(52vw,34vh);height:min(52vw,34vh)}
+ .watch-poster{height:min(38vh,70vw)}
+ .echo-meta,.watch-meta{align-items:center;width:100%}
+ #handoff{flex-wrap:wrap;justify-content:center;text-align:center}
+ #handoff .h-title{max-width:86vw;white-space:normal}
+ #p-row{flex-wrap:wrap}
+}
 </style></head><body><div id="shift">
 <main id="deck"></main>
 <button class="edge" id="prev" aria-label="Previous card"></button>
