@@ -41,6 +41,8 @@ services:
       # WebView native HLS dies on Reel's growing transcode playlists.
       - /home/admin/.platform/containers/desk-dashboard/vendor:/app/vendor:ro
       - /home/admin/.platform/containers/desk-dashboard:/app/theme:ro
+      # Platform universal settings (rw; settings.json gitignored).
+      - /home/admin/.platform/containers/desk-dashboard/settings:/app/settings
       - /mnt/tank/services/jobs:/data/jobs:ro
       # Read-only Weave DB for now-playing (playback_state); no credentials.
       - /mnt/tank/services/weave:/data/weave:ro

@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Desk dashboard for Riley's S22 Ultra kiosk.
+"""Platform -- desk dashboard + fleet settings for Riley's S22 Ultra kiosk.
+
+Renamed from Desk Dashboard 2026-12-18 (Riley): Platform is the
+settings + dashboard combined. Service/container/URL names stay
+(desk-dashboard, :8104) so nothing breaks; branding is Platform.
+Universal fleet settings (accent, glass, radius, night mode,
+auto-return) live in SETTINGS_FILE and are served at /api/settings
+for the other fleet apps (Reel/Weave/Practice/Beast) to consume
+server-side -- browsers on the public https apps cannot fetch this
+tailnet http origin (mixed content), so fleet wiring is server-side.
 
 Tailnet-only (compose binds 100.124.77.118:8104). That binding is the auth
 boundary: anyone who can reach this port can view the page and use the
@@ -65,6 +74,10 @@ THEME_HUB = os.environ.get("THEME_HUB_URL", "http://100.124.77.118:8765").rstrip
 # missed it and fell back to the firewalled hub with a 5s timeout on
 # every 20s cache expiry, making /api/data take ~5s.
 THEME_FILE = os.environ.get("THEME_FILE", "/app/theme/theme-state.json")
+# Platform universal settings, persisted in a rw bind mount (compose:
+# ./settings:/app/settings). Tailnet binding is the auth boundary,
+# same as the HA toggles.
+SETTINGS_FILE = os.environ.get("SETTINGS_FILE", "/app/settings/settings.json")
 NC_USER = os.environ.get("NEXTCLOUD_USER", "").strip()
 NC_PASS = os.environ.get("NEXTCLOUD_APP_PASSWORD", "").strip()
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ", "America/New_York"))
@@ -1160,12 +1173,85 @@ def get_theme():
                 "accent": accent, "red": red}
     return cached("theme", 20, fetch)
 
+# ------------------------------------------------------- platform settings
+# Universal fleet settings, edited from the Platform settings sheet.
+# Defaults are the shared design tokens (docs/design-system.md).
+SETTINGS_DEFAULTS = {
+    "accent": "#1ed760",
+    "glass": 0.06,          # glass fill alpha; border is glass + 0.02
+    "radius": 16,           # card radius px; button radius is radius - 4
+    "night_mode": True,     # dim red 20:00-05:00
+    "auto_return_mins": 3,  # idle return to clock card; 0 = off
+}
+_settings_lock = threading.Lock()
+
+
+def _clean_settings(raw):
+    out = dict(SETTINGS_DEFAULTS)
+    if not isinstance(raw, dict):
+        return out
+    accent = str(raw.get("accent", "")).strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", accent):
+        out["accent"] = accent
+    try:
+        out["glass"] = min(0.16, max(0.0, float(raw.get("glass", out["glass"]))))
+    except (TypeError, ValueError):
+        pass
+    try:
+        out["radius"] = int(min(28, max(0, float(raw.get("radius", out["radius"])))))
+    except (TypeError, ValueError):
+        pass
+    if isinstance(raw.get("night_mode"), bool):
+        out["night_mode"] = raw["night_mode"]
+    try:
+        mins = int(raw.get("auto_return_mins", out["auto_return_mins"]))
+        if mins in (0, 1, 3, 5, 10):
+            out["auto_return_mins"] = mins
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def get_settings():
+    try:
+        with open(SETTINGS_FILE) as f:
+            return _clean_settings(json.load(f))
+    except Exception:
+        return dict(SETTINGS_DEFAULTS)
+
+
+def save_settings(raw):
+    settings = _clean_settings({**get_settings(), **(raw or {})})
+    with _settings_lock:
+        os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
+        tmp = SETTINGS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(settings, f, indent=2)
+        os.replace(tmp, SETTINGS_FILE)
+    return settings
+
+
+def settings_payload():
+    """Settings plus derived CSS tokens, for fleet apps to consume."""
+    st = get_settings()
+    return {"app": "platform", "settings": st, "tokens": {
+        "--accent": st["accent"],
+        "--accent-dim": f"color-mix(in srgb, {st['accent']} 16%, transparent)",
+        "--glass": f"rgba(255,255,255,{st['glass']})",
+        "--glass-border": f"rgba(255,255,255,{round(st['glass'] + 0.02, 3)})",
+        "--radius-card": f"{st['radius']}px",
+        "--radius-btn": f"{max(0, st['radius'] - 4)}px",
+        "--radius-pill": "999px",
+    }}
+
+
 # ---------------------------------------------------------------------- page
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="color-scheme" content="dark">
-<title>Desk Dashboard</title>
+<title>Platform</title>
+<meta name="apple-mobile-web-app-title" content="Platform">
 <style>
 /* Shared design tokens: seamless glass over the dynamic dotfiles theme
    (JS sets --bg/--ink/--mut/--cyan/--violet/--teal/--red live from the
@@ -1358,11 +1444,45 @@ button.pctl.main svg{width:56px;height:56px}
  #handoff .h-title{max-width:86vw;white-space:normal}
  #p-row{flex-wrap:wrap}
 }
+#gear{position:fixed;top:2vh;right:2.5vw;z-index:7;width:60px;height:60px;border-radius:var(--radius-pill);border:1px solid var(--glass-border);background:var(--glass);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);color:var(--ink);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+#gear svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#gear:active{transform:scale(.94)}
+#settings{position:fixed;inset:0;z-index:16;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}
+#settings.open{display:flex}
+.sheet{width:min(720px,92vw);max-height:92vh;overflow-y:auto;background:rgba(18,18,20,.88);border:1px solid var(--glass-border);border-radius:var(--radius-card);backdrop-filter:blur(28px) saturate(1.5);-webkit-backdrop-filter:blur(28px) saturate(1.5);padding:28px 32px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.sheet h1{font-size:32px;font-weight:800;letter-spacing:-.02em;margin:0}
+.sheet .sub{color:var(--muted-text);font-size:17px;margin:4px 0 8px}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 0;border-top:1px solid var(--glass-border);font-size:21px;font-weight:650}
+.srow .hint{display:block;color:var(--muted-text);font-size:15px;font-weight:500;margin-top:2px}
+.swatches{display:flex;gap:12px;align-items:center}
+.swatch{width:46px;height:46px;border-radius:var(--radius-pill);border:2px solid transparent;cursor:pointer;padding:0}
+.swatch.sel{border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.35)}
+#s-accent-custom{width:46px;height:46px;border:1px solid var(--glass-border);border-radius:var(--radius-pill);background:var(--glass);padding:4px;cursor:pointer}
+.sheet input[type=range]{width:240px;height:40px;accent-color:var(--accent);cursor:pointer}
+.seg{display:flex;gap:8px}
+.seg button{min-height:48px;border-radius:var(--radius-btn);border:1px solid var(--glass-border);background:var(--glass);color:var(--ink);font-size:18px;font-weight:700;padding:8px 16px;cursor:pointer}
+.seg button.sel{background:var(--accent);color:#000;border-color:var(--accent)}
+.switch{width:76px;height:44px;border-radius:var(--radius-pill);border:1px solid var(--glass-border);background:var(--glass);cursor:pointer;position:relative;padding:0;flex:0 0 auto}
+.switch i{position:absolute;top:4px;left:4px;width:34px;height:34px;border-radius:var(--radius-pill);background:var(--muted-text);transition:all .2s ease}
+.switch.on{background:var(--accent-dim);border-color:var(--accent)}
+.switch.on i{left:36px;background:var(--accent)}
+#s-close{width:100%;min-height:60px;margin-top:20px;border:0;border-radius:var(--radius-btn);background:var(--accent);color:#000;font-size:22px;font-weight:800;cursor:pointer}
+@media(max-height:520px){#gear{width:48px;height:48px;top:1.4vh}#gear svg{width:24px;height:24px}.sheet{padding:16px 24px}.sheet h1{font-size:24px}.srow{padding:10px 0;font-size:18px}.swatch,#s-accent-custom{width:38px;height:38px}}
 </style></head><body><div id="shift">
 <main id="deck"></main>
 <button class="edge" id="prev" aria-label="Previous card"></button>
 <button class="edge" id="next" aria-label="Next card"></button>
 <div id="dots"></div>
+<button id="gear" onclick="openSettings()" aria-label="Platform settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+<div id="settings"><div class="sheet">
+<h1>Platform</h1><p class="sub">Universal settings for your fleet of apps. Changes save on the server and apply here right away; other apps read them from Platform.</p>
+<div class="srow"><span>Accent color<span class="hint">Buttons, toggles, progress, active states</span></span><span class="swatches" id="s-swatches"></span></div>
+<div class="srow"><span>Glass<span class="hint">How frosted the panels are</span></span><input type="range" id="s-glass" min="0" max="16" step="1"></div>
+<div class="srow"><span>Corner radius<span class="hint">Cards and buttons</span></span><input type="range" id="s-radius" min="0" max="28" step="2"></div>
+<div class="srow"><span>Night mode<span class="hint">Dim red 8 PM to 5 AM</span></span><button class="switch" id="s-night" onclick="setSetting('night_mode',!PSET.night_mode)" aria-label="Toggle night mode"><i></i></button></div>
+<div class="srow"><span>Return to clock<span class="hint">Idle time before Platform goes home</span></span><span class="seg" id="s-return"></span></div>
+<button id="s-close" onclick="closeSettings()">Done</button>
+</div></div>
 <div id="toast"></div>
 </div>
 <div id="handoff"><div><div class="h-title" id="h-title"></div><div class="h-sub" id="h-sub"></div></div><button class="h-watch" onclick="handoffWatch()">Watch here</button><div id="h-timer"></div></div>
@@ -1386,12 +1506,12 @@ deck.addEventListener('scroll',()=>{const i=Math.round(deck.scrollLeft/deck.clie
 document.getElementById('prev').onclick=()=>go(idx-1);
 document.getElementById('next').onclick=()=>go(idx+1);
 document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')go(idx+1);if(e.key==='ArrowLeft')go(idx-1);});
-setInterval(()=>{if(!player.open&&Date.now()-lastTouch>180000&&idx!==0)go(0);},15000);
+setInterval(()=>{if(!player.open&&PSET.auto_return_mins>0&&Date.now()-lastTouch>PSET.auto_return_mins*60000&&idx!==0)go(0);},15000);
 function tick(){const n=new Date();const c=document.getElementById('clock');if(!c)return;
 c.textContent=n.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}).replace(/\s?[AP]M/i,'');
 const ap=document.getElementById('ampm');if(ap)ap.textContent=n.getHours()>=12?'PM':'AM';
 document.getElementById('date').textContent=n.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'});
-const h=n.getHours();document.body.classList.toggle('night',h>=20||h<5);}
+const h=n.getHours();document.body.classList.toggle('night',PSET.night_mode&&(h>=20||h<5));}
 setInterval(tick,1000);
 let s=0;setInterval(()=>{s=(s+1)%4;const x=[0,2,0,-2][s],y=[0,0,2,0][s];
 document.getElementById('shift').style.transform=`translate(${x}px,${y}px)`;},60000);
@@ -1724,12 +1844,41 @@ async function undoTask(uid){document.getElementById('toast').classList.remove('
 try{await fetch('/api/tasks/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});}catch(e){}
 load();}
 const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="panel">${inner}</div></section>`;
+/* Platform universal settings: server-persisted, applied live as CSS
+   tokens. /api/data carries them every 30s; the sheet POSTs changes. */
+let PSET={accent:'#1ed760',glass:.06,radius:16,night_mode:true,auto_return_mins:3};
+const ACCENTS=['#1ed760','#38bdf8','#a78bfa','#fbbf24','#f472b6','#60a5fa','#e6e6e6'];
+function applySettings(st){if(!st)return;PSET={...PSET,...st};const r=document.documentElement.style;
+r.setProperty('--accent',PSET.accent);
+r.setProperty('--accent-dim',`color-mix(in srgb, ${PSET.accent} 16%, transparent)`);
+r.setProperty('--glass',`rgba(255,255,255,${PSET.glass})`);
+r.setProperty('--glass-border',`rgba(255,255,255,${(PSET.glass+.02).toFixed(3)})`);
+r.setProperty('--radius-card',PSET.radius+'px');
+r.setProperty('--radius-btn',Math.max(0,PSET.radius-4)+'px');
+tick();paintSettings();}
+function paintSettings(){const sw=document.getElementById('s-swatches');if(!sw)return;
+sw.innerHTML=ACCENTS.map(c=>`<button class="swatch${c===PSET.accent?' sel':''}" style="background:${c}" onclick="setSetting('accent','${c}')" aria-label="Accent ${c}"></button>`).join('')
++`<input type="color" id="s-accent-custom" value="${PSET.accent}" onchange="setSetting('accent',this.value)" aria-label="Custom accent color">`;
+document.getElementById('s-glass').value=Math.round(PSET.glass*100);
+document.getElementById('s-radius').value=PSET.radius;
+document.getElementById('s-night').classList.toggle('on',!!PSET.night_mode);
+document.getElementById('s-return').innerHTML=[0,1,3,5,10].map(m=>`<button class="${m===PSET.auto_return_mins?'sel':''}" onclick="setSetting('auto_return_mins',${m})">${m===0?'Off':m+'m'}</button>`).join('');}
+let saveTimer=null;
+function setSetting(k,v){applySettings({[k]:v});lastTouch=Date.now();
+clearTimeout(saveTimer);saveTimer=setTimeout(async()=>{try{const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(PSET)});
+if(r.ok)applySettings((await r.json()).settings);}catch(e){}},250);}
+document.getElementById('s-glass').addEventListener('input',e=>setSetting('glass',e.target.value/100));
+document.getElementById('s-radius').addEventListener('input',e=>setSetting('radius',+e.target.value));
+function openSettings(){paintSettings();document.getElementById('settings').classList.add('open');lastTouch=Date.now();}
+function closeSettings(){document.getElementById('settings').classList.remove('open');lastTouch=Date.now();}
+document.getElementById('settings').addEventListener('click',e=>{if(e.target.id==='settings')closeSettings();});
 async function load(){if(player.open)return;try{const d=await (await fetch('/api/data')).json();
 const keep=idx;const tops=[...deck.querySelectorAll('.list')].map(l=>l.scrollTop);
 if(d.theme){const r=document.documentElement.style,t=d.theme;
 r.setProperty('--bg',t.bg);r.setProperty('--ink',t.fg);r.setProperty('--mut',t.muted);
 r.setProperty('--cyan',t.accent);r.setProperty('--violet',t.accent);r.setProperty('--teal',t.accent);
-r.setProperty('--red',t.red);/* glass/accent/radius tokens stay fixed */}
+r.setProperty('--red',t.red);/* accent/glass/radius come from Platform settings */}
+if(d.settings)applySettings(d.settings.settings||d.settings);
 deck.innerHTML=
 `<section class="slide cyan"><div class="home-wrap"><div id="date"></div><div class="clock-line"><div id="clock">--:--</div><div id="ampm"></div></div>${weather(d.weather)}${nextEvent(d.calendar)}</div></section>`+
 slide('teal','Bedroom',home(d.home))+
@@ -1847,6 +1996,10 @@ class Handler(BaseHTTPRequestHandler):
                                   "application/json", 404)
         if self.path.startswith("/reel/"):
             return self._reel_proxy("GET")
+        if self.path == "/api/settings":
+            return self._send(json.dumps(settings_payload()),
+                              "application/json",
+                              headers={"Access-Control-Allow-Origin": "*"})
         if self.path == "/healthz":
             return self._send('{"ok":true}', "application/json")
         if self.path == "/api/data":
@@ -1856,6 +2009,7 @@ class Handler(BaseHTTPRequestHandler):
                     ("home", get_home), ("server", get_server),
                     ("jobs", get_jobs), ("weave", get_weave), ("theme", get_theme), ("tasks", get_tasks))}
                 data = {k: f.result() for k, f in futs.items()}
+            data["settings"] = settings_payload()
             data["generated_at"] = datetime.now(LOCAL_TZ).isoformat()
             return self._send(json.dumps(data), "application/json")
         return self._send('{"error":"not found"}', "application/json", 404)
@@ -1882,6 +2036,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/tasks/reopen":
             code, obj = set_task_completed(payload.get("uid", ""), False)
             return self._send(json.dumps(obj), "application/json", code)
+        if self.path == "/api/settings":
+            try:
+                return self._send(json.dumps(
+                    {"app": "platform", "settings": save_settings(payload)}),
+                    "application/json")
+            except OSError as e:
+                return self._send(json.dumps(
+                    {"error": f"settings not saved ({type(e).__name__})"}),
+                    "application/json", 500)
         if self.path == "/api/ha/toggle":
             code, obj = ha_toggle(payload.get("entity_id", ""))
             return self._send(json.dumps(obj), "application/json", code)

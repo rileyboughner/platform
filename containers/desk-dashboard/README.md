@@ -1,4 +1,8 @@
-# desk-dashboard
+# Platform (desk-dashboard)
+
+Renamed **Platform** 2026-12-18 (Riley): settings + dashboard combined.
+Service/container/URL names stay `desk-dashboard` / :8104 so nothing
+breaks; branding (page title, settings sheet) is Platform.
 
 Echo Show-style desk dashboard for Riley's Galaxy S22 Ultra kiosk
 (Fully Kiosk / WallPanel, landscape). Seamless glass over the dynamic dotfiles theme (shared tokens: 16px cards / 12px buttons / 999px pills, system font, #1ed760 accent, rgba(255,255,255,.06) glass / .08 border),
@@ -69,3 +73,23 @@ Run: `docker compose up -d` in this folder (needs `.env` with `HA_TOKEN=`).
   preloaded in the last 90s and the final save runs parallel to the
   lookup, leaving transcode session start as the transition cost.
   Movies and finales show Finished.
+
+## Platform settings (universal fleet settings)
+
+Gear button (top right) opens the Platform settings sheet: accent color
+(presets + custom picker), glass intensity, corner radius, night mode,
+idle return-to-clock. Changes apply live as CSS tokens and persist
+server-side in `settings/settings.json` (rw bind mount, gitignored;
+defaults are the shared design tokens).
+
+- `GET /api/settings` -> `{app, settings, tokens}` where tokens are the
+  derived CSS variables (`--accent`, `--accent-dim`, `--glass`,
+  `--glass-border`, `--radius-card`, `--radius-btn`, `--radius-pill`).
+- `POST /api/settings` with any subset; values validated/clamped.
+- `/api/data` also carries `settings`, so the dashboard picks up changes
+  within its 30s poll even if edited elsewhere.
+- Fleet apps (Reel/Weave/Practice/Beast) consume this **server-side**:
+  their public https pages cannot fetch this tailnet http origin from
+  the browser (mixed content). Wiring each app's server to poll
+  `http://100.124.77.118:8104/api/settings` is the follow-up; until then
+  Platform itself is the live consumer.
