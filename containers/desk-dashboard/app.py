@@ -598,10 +598,10 @@ button.toggle:disabled{opacity:.35;cursor:default}
 #foot{position:fixed;left:5vw;bottom:2.6vh;color:var(--mut);font-size:14px;z-index:5}
 .edge{position:fixed;top:0;bottom:0;width:4vw;z-index:4;background:transparent;border:0;padding:0}
 #prev{left:0}#next{right:0}
-.echo{position:relative;border-radius:24px;overflow:hidden}
-.echo-bg{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(50px) brightness(.45) saturate(1.4)}
+.echo{position:relative;flex:1;display:flex;align-items:center}
+.echo-bg{position:fixed;inset:-60px;z-index:-1;background-size:cover;background-position:center;filter:blur(50px) brightness(.45) saturate(1.4)}
 .echo-in{position:relative;display:flex;gap:3.5vw;align-items:center;padding:1vh 1vw}
-.echo-art{width:min(52vh,34vw);height:min(52vh,34vw);object-fit:cover;border-radius:24px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.echo-art{width:min(52vh,34vw);height:min(52vh,34vw);object-fit:cover;transform:scale(1.36);clip-path:inset(13.5% round 24px);border-radius:24px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
 .echo-meta{flex:1;min-width:0}
 .echo-title{font-size:clamp(44px,5.2vw,84px);font-weight:800;letter-spacing:-.03em;line-height:1.05}
 .echo-artist{color:var(--mut);font-size:clamp(22px,2.6vw,38px);margin:1.2vh 0 3vh}
@@ -612,11 +612,23 @@ button.ctl:active{transform:scale(.95)}
 button.ctl.main{width:118px;height:118px;font-size:48px;background:rgba(56,189,248,.85);color:#04121f;border:0}
 body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 @media(max-aspect-ratio:1/1){.home-grid{grid-template-columns:1fr}#clock{font-size:22vw}}
+
+.list{display:flex;flex-direction:column;gap:12px}
+.item{display:flex;align-items:center;gap:26px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:20px;padding:12px 24px}
+.datechip{flex:0 0 110px;text-align:center;border-right:1px solid var(--line);padding-right:24px}
+.datechip .dow{display:block;font-size:20px;letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);font-weight:700}
+.datechip .dnum{display:block;font-size:40px;font-weight:800;line-height:1.05}
+.item .main{flex:1;min-width:0}
+.item .t{font-size:30px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .s{font-size:20px;color:var(--mut);margin-top:2px}
+.item .when{flex:0 0 auto;font-size:26px;font-weight:700;color:var(--cyan)}
+.check{flex:0 0 40px;width:40px;height:40px;border-radius:50%;border:3px solid var(--mut)}
+.empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
 </style></head><body><div id="shift">
 <main id="deck"></main>
 <button class="edge" id="prev" aria-label="Previous card"></button>
 <button class="edge" id="next" aria-label="Next card"></button>
-<div id="dots"></div><div id="foot">Loading…</div>
+<div id="dots"></div>
 </div>
 <script>
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -644,11 +656,18 @@ row('Today',`<span class="pill">${d.hi_f}° / ${d.lo_f}°</span>`)+
 row('Tomorrow',`<span class="mut">${esc(d.tomorrow)} ${d.tomorrow_hi_f}° / ${d.tomorrow_lo_f}°</span>`)+
 row('Humidity · wind',`<span class="mut">${d.humidity}% · ${d.wind_mph} mph</span>`);}
 function calendar(d){if(!d.available)return unavail(d);
-if(!d.events.length)return `<p class="mut">Nothing in the next 14 days.</p>`;
-return d.events.map(e=>{const t=new Date(e.start);
-const when=e.all_day?t.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+' · all day'
-:t.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+' · '+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
-return row(esc(e.title),`<span class="pill">${esc(when)}</span>`);}).join('');}
+if(!d.events.length)return `<div class="empty"><div class="big">Nothing upcoming</div><p class="mut">No events in the next two weeks.</p></div>`;
+return `<div class="list">`+d.events.slice(0,4).map(e=>{const s=new Date(e.start);
+const dow=s.toLocaleDateString([],{weekday:'short'}),dnum=s.getDate();
+const when=e.all_day?'All day':s.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+const mon=s.toLocaleDateString([],{month:'long'});
+return `<div class="item"><div class="datechip"><span class="dow">${dow}</span><span class="dnum">${dnum}</span></div><div class="main"><div class="t">${esc(e.title)}</div><div class="s">${mon} \u00b7 ${esc(e.calendar)}</div></div><div class="when">${when}</div></div>`;}).join('')+`</div>`;}
+function tasks(d){if(!d.available)return unavail(d);
+if(!d.tasks.length)return `<div class="empty"><div class="big">All clear</div><p class="mut">No open tasks in Nextcloud Tasks.</p></div>`;
+return `<div class="list">`+d.tasks.slice(0,5).map(t=>{const due=t.due?new Date(t.due):null;
+const when=due?due.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):'No due date';
+const over=due&&due<new Date();
+return `<div class="item"><div class="check"></div><div class="main"><div class="t">${esc(t.title)}</div><div class="s">${over?'Overdue':'Due'}</div></div><div class="when">${esc(when)}</div></div>`;}).join('')+`</div>`;}
 function toggleBtn(e){const dis=e.state==='unavailable'?'disabled':'';
 return `<button class="toggle ${e.state==='on'?'on':''}" ${dis} onclick="toggle('${esc(e.entity_id)}')">${esc(e.state)}</button>`;}
 function home(d){if(!d.available)return unavail(d);let h='';
@@ -684,12 +703,6 @@ h+='</div></div></div>';
 return h;}
 async function wcmd(c){try{await fetch('/api/weave/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});}catch(e){}
 setTimeout(load,800);}
-function tasks(d){if(!d.available)return unavail(d);
-if(!d.tasks.length)return `<div class="big">All clear</div><p class="mut">No open tasks in Nextcloud Tasks.</p>`;
-return d.tasks.map(t=>{const due=t.due?new Date(t.due):null;
-const when=due?due.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):'no due date';
-const over=due&&due<new Date();
-return row(esc(t.title),`<span class="pill ${over?'warn':'off'}">${esc(when)}</span>`);}).join('');}
 async function toggle(id){try{await fetch('/api/ha/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entity_id:id})});}catch(e){}
 setTimeout(load,600);}
 const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="kicker">${kicker}</div><div class="panel">${inner}</div></section>`;
@@ -702,15 +715,15 @@ r.setProperty('--red',t.red);r.setProperty('--card',t.bg+'cc');r.setProperty('--
 deck.innerHTML=
 `<section class="slide cyan"><div class="home-grid"><div><div id="clock">--:--</div><div id="date"></div></div><div class="panel"><div class="kicker">Weather</div>${weather(d.weather)}</div></div></section>`+
 slide('teal','Bedroom',home(d.home))+
-slide('cyan','Now playing \u00b7 Weave',media(d.weave))+
+`<section class="slide cyan"><div class="kicker">Now playing \u00b7 Weave</div>${media(d.weave)}</section>`+
 slide('violet','Up next \u00b7 Nextcloud',calendar(d.calendar))+
 slide('amber','Tasks',tasks(d.tasks))+
 slide('violet','Server',server(d.server));
 total=deck.children.length;
 document.getElementById('dots').innerHTML=Array.from({length:total},()=>'<span class="dot"></span>').join('');
 tick();deck.scrollLeft=keep*deck.clientWidth;idx=keep;paintDots();
-document.getElementById('foot').textContent='Updated '+new Date(d.generated_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · swipe for cards';
-}catch(e){document.getElementById('foot').textContent='Dashboard API unreachable — retrying…';}}
+
+}catch(e){deck.innerHTML='<section class="slide"><div class="big">Error</div><p class="mut">'+esc(e.message)+'</p></section>';}}
 load();setInterval(load,30000);
 </script></body></html>
 """
