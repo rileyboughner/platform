@@ -1226,14 +1226,14 @@ body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 .watch-sub{color:var(--mut);font-size:clamp(20px,2.3vw,32px);margin:1vh 0 3vh}
 button.watch-here{min-height:84px;border:0;border-radius:24px;background:var(--ink);color:var(--bg);font-size:clamp(24px,2.6vw,36px);font-weight:800;padding:18px 44px;cursor:pointer;margin-top:3vh}
 button.watch-here:active{transform:scale(.97)}
-#handoff{position:fixed;top:3vh;left:50%;transform:translate(-50%,-160%);z-index:15;background:rgba(10,14,24,.94);border:1px solid var(--amber);border-radius:24px;padding:18px 26px;display:flex;gap:24px;align-items:center;transition:transform .45s ease;max-width:92vw;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+#handoff{overflow:hidden;position:fixed;top:3vh;left:50%;transform:translate(-50%,-160%);z-index:15;background:rgba(10,14,24,.94);border:1px solid var(--amber);border-radius:24px;padding:18px 26px;display:flex;gap:24px;align-items:center;transition:transform .45s ease;max-width:92vw;box-shadow:0 24px 60px rgba(0,0,0,.5)}
 #handoff.show{transform:translate(-50%,0)}
 #handoff>div{min-width:0}
 #handoff .h-title{font-size:26px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50vw}
 #handoff .h-sub{color:var(--mut);font-size:19px}
 #handoff button{border:0;border-radius:16px;padding:14px 26px;font-size:23px;font-weight:800;cursor:pointer;white-space:nowrap}
 #handoff .h-watch{background:var(--ink);color:#0b0b0c}
-#handoff .h-dismiss{background:transparent;color:var(--mut);border:1px solid var(--line)}
+#h-timer{position:absolute;left:0;bottom:0;height:5px;width:100%;background:var(--amber);border-radius:0 0 24px 24px}
 #player{position:fixed;inset:0;z-index:20;background:#000;display:none}
 #player.open{display:block}
 #player video{width:100%;height:100%;object-fit:contain;background:#000}
@@ -1347,7 +1347,7 @@ button.pctl.main svg{width:56px;height:56px}
 <div id="dots"></div>
 <div id="toast"></div>
 </div>
-<div id="handoff"><div><div class="h-title" id="h-title"></div><div class="h-sub" id="h-sub"></div></div><button class="h-watch" onclick="handoffWatch()">Watch here</button><button class="h-dismiss" onclick="handoffDismiss()">Dismiss</button></div>
+<div id="handoff"><div><div class="h-title" id="h-title"></div><div class="h-sub" id="h-sub"></div></div><button class="h-watch" onclick="handoffWatch()">Watch here</button><div id="h-timer"></div></div>
 <div id="player"><video id="p-video" playsinline></video><div id="p-status"></div><button id="p-bigplay" onclick="togglePlay()" aria-label="Play"></button>
 <div id="p-controls"><div id="p-title"></div><input type="range" id="p-seek" min="0" max="100" step="1" value="0">
 <div id="p-row"><span id="p-time">0:00 / 0:00</span><span class="spacer"></span>
@@ -1451,13 +1451,26 @@ h+=`<button class="watch-here" onclick="startWatch()">Watch here</button>`;
 h+='</div></div></div>';return h;}
 function renderWatch(){const sec=document.getElementById('watch-slide');if(!sec)return;
 sec.innerHTML='<div class="kicker">Watch \u00b7 Reel</div>'+watchCard(watchData);}
+const HANDOFF_POPUP_MS=12000;
+let handoffTimer=null,handoffShownKey='';
 function showHandoff(m,why){document.getElementById('h-title').textContent=m.title+(m.subtitle?' \u00b7 '+m.subtitle:'');
 document.getElementById('h-sub').textContent=why+' \u00b7 at '+fmtDur(m.position_secs);
-document.getElementById('handoff').classList.add('show');}
-function hideHandoff(){document.getElementById('handoff').classList.remove('show');}
+document.getElementById('handoff').classList.add('show');
+// Timer bar drains over HANDOFF_POPUP_MS, then the popup dismisses
+// itself (marked seen, same as the old Dismiss button). pollWatch
+// re-calls showHandoff every 800ms while it is up, so only a new
+// popup (different media/reason/handoff) restarts the timer.
+const key=m.id+'|'+why+'|'+(m.desk_handoff_at||'');
+if(key!==handoffShownKey){handoffShownKey=key;
+const bar=document.getElementById('h-timer');
+bar.style.transition='none';bar.style.width='100%';void bar.offsetWidth;
+bar.style.transition='width '+HANDOFF_POPUP_MS+'ms linear';bar.style.width='0%';
+clearTimeout(handoffTimer);
+handoffTimer=setTimeout(()=>{markHandoffSeen(watchData&&watchData.item);hideHandoff();},HANDOFF_POPUP_MS);}}
+function hideHandoff(){document.getElementById('handoff').classList.remove('show');
+clearTimeout(handoffTimer);handoffTimer=null;handoffShownKey='';}
 function markHandoffSeen(m){if(m&&m.desk_handoff_at)try{localStorage.setItem('deskHandoffSeen',m.desk_handoff_at);}catch(e){}
 if(m)lastBannerMedia=m.id;}
-function handoffDismiss(){markHandoffSeen(watchData&&watchData.item);hideHandoff();}
 function handoffWatch(){markHandoffSeen(watchData&&watchData.item);hideHandoff();go(3);startWatch();}
 async function handoffPost(path,body){try{const r=await fetch('/reel'+path,{method:'POST',
 headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});

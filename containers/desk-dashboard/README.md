@@ -35,7 +35,7 @@ Run: `docker compose up -d` in this folder (needs `.env` with `HA_TOKEN=`).
   across Riley's accounts (`admin,rileyboughner` — he watches as admin)
   read from the read-only Reel DB mount, polled every 800ms (claim/banner/watch-card freshness; now-playing polls 1s with ETag 304s). Active
   playback (saved <10 min ago) shows an amber dot on the card dot and a
-  banner (Watch here / Dismiss) without yanking the current card.
+  banner (Watch here, 12s timer bar then auto-dismiss) without yanking the current card.
   **Send to dashboard** in Reel web opens a server-coordinated handoff:
   the dashboard auto-claims and auto-starts at position, heartbeats
   position back (3s, with the position save), and stops + acks the exact
