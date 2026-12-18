@@ -1176,7 +1176,7 @@ body{margin:0;background:radial-gradient(1100px 600px at 12% 0%,color-mix(in srg
 #deck::-webkit-scrollbar{display:none}
 .slide{flex:0 0 100vw;width:100vw;height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:2vh 4vw 6vh;display:flex;flex-direction:column;justify-content:center}
 .slide::before{content:"";position:absolute;inset:-12% -6%;z-index:-1;background:radial-gradient(52% 68% at 18% 22%,color-mix(in srgb,var(--cyan) 26%,transparent),transparent 70%),radial-gradient(48% 62% at 86% 82%,color-mix(in srgb,var(--violet) 22%,transparent),transparent 70%),radial-gradient(36% 48% at 72% 12%,color-mix(in srgb,var(--teal) 14%,transparent),transparent 70%);filter:blur(46px) saturate(1.35) brightness(.75)}
-.panel{background:color-mix(in srgb,var(--ink) 6%,transparent);border:1px solid color-mix(in srgb,var(--ink) 13%,transparent);border-radius:32px;padding:2.5vh 2.5vw;flex:1;display:flex;flex-direction:column;justify-content:center;backdrop-filter:blur(28px) saturate(1.45);-webkit-backdrop-filter:blur(28px) saturate(1.45);box-shadow:0 30px 80px rgba(0,0,0,.38);max-height:100%;overflow:hidden}
+.panel{background:transparent;border:0;border-radius:0;padding:0;flex:1;display:flex;flex-direction:column;justify-content:center;max-height:100%;overflow:hidden}
 .home-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:0}
 #date{color:color-mix(in srgb,var(--ink) 62%,transparent);font-size:clamp(17px,2vw,26px);font-weight:650;letter-spacing:.24em;text-transform:uppercase}
 .clock-line{display:flex;align-items:baseline;justify-content:center;gap:1.6vw;margin:.5vh 0 3.2vh}
@@ -1188,6 +1188,10 @@ body{margin:0;background:radial-gradient(1100px 600px at 12% 0%,color-mix(in srg
 .wx-cond{white-space:nowrap;font-size:clamp(17px,2vw,27px);font-weight:700;line-height:1.15}
 .wx-sub{white-space:nowrap;color:color-mix(in srgb,var(--ink) 62%,transparent);font-size:clamp(14px,1.55vw,21px);line-height:1.3}
 .wx-sep{width:1px;align-self:stretch;background:color-mix(in srgb,var(--ink) 16%,transparent)}
+.next-ev{display:flex;align-items:baseline;justify-content:center;gap:1.4vw;margin-top:3vh;flex-wrap:wrap}
+.next-ev-label{color:color-mix(in srgb,var(--ink) 55%,transparent);font-size:clamp(14px,1.5vw,20px);font-weight:700;letter-spacing:.22em;text-transform:uppercase}
+.next-ev-title{font-size:clamp(22px,2.6vw,36px);font-weight:750;letter-spacing:-.01em}
+.next-ev-when{color:color-mix(in srgb,var(--ink) 62%,transparent);font-size:clamp(17px,2vw,27px);font-weight:600}
 .big{font-size:clamp(56px,7vw,104px);font-weight:780;letter-spacing:-.03em;line-height:1}
 .mut{color:color-mix(in srgb,var(--ink) 64%,transparent);line-height:1.5;font-size:clamp(17px,1.9vw,26px)}
 .row{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:1.15vh 0;border-top:1px solid rgba(148,184,255,.12);font-size:clamp(19px,2.1vw,30px)}
@@ -1290,7 +1294,7 @@ button.pctl.main svg{width:56px;height:56px}
    clock, now-playing buttons over dots). */
 @media(max-height:520px){
  .slide{padding:1.2vh 3.5vw 5vh}
-  .panel{padding:1.6vh 2.2vw;border-radius:24px}
+  .panel{padding:0}
  #clock{font-size:clamp(96px,34vh,170px)}
  .clock-line{margin:.2vh 0 2.2vh}
  .wx{padding:1.1vh 2.4vw;gap:2vw}
@@ -1389,7 +1393,11 @@ document.getElementById('shift').style.transform=`translate(${x}px,${y}px)`;},60
 const unavail=d=>`<p class="unavail">Unavailable</p><p class="mut">${esc(d.reason||'')}</p>`;
 const row=(a,b)=>`<div class="row"><span>${a}</span><span>${b}</span></div>`;
 function weather(d){if(!d.available)return `<div class="wx"><span class="wx-sub">${esc(d.reason||'Weather unavailable')}</span></div>`;
-return `<div class="wx"><div class="wx-temp">${d.temp_f}°</div><div class="wx-main"><div class="wx-cond">${esc(d.condition)}</div><div class="wx-sub">feels ${d.feels_f}° · ${esc(d.place)}</div></div><div class="wx-sep"></div><div class="wx-main"><div class="wx-cond">${d.hi_f}° / ${d.lo_f}°</div><div class="wx-sub">today</div></div><div class="wx-sep"></div><div class="wx-main"><div class="wx-cond">${d.tomorrow_hi_f}° / ${d.tomorrow_lo_f}°</div><div class="wx-sub">tomorrow · ${esc(d.tomorrow)}</div></div><div class="wx-sep"></div><div class="wx-main"><div class="wx-cond">${d.humidity}% · ${d.wind_mph} mph</div><div class="wx-sub">humidity · wind</div></div></div>`;}
+return `<div class="wx"><div class="wx-temp">${d.temp_f}°</div><div class="wx-main"><div class="wx-cond">${esc(d.condition)}</div><div class="wx-sub">feels ${d.feels_f}° · ${esc(d.place)}</div></div><div class="wx-sep"></div><div class="wx-main"><div class="wx-cond">${esc(d.tomorrow)}</div><div class="wx-sub">tomorrow</div></div></div>`;}
+function nextEvent(d){if(!d||!d.available||!d.events||!d.events.length)return '';
+const e=d.events[0],st=new Date(e.start);
+const when=e.all_day?st.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):st.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+' · '+st.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+return `<div class="next-ev"><span class="next-ev-label">Next</span><span class="next-ev-title">${esc(e.title)}</span><span class="next-ev-when">${when}</span></div>`;}
 function calendar(d){if(!d.available)return unavail(d);
 if(!d.events.length)return `<div class="empty"><div class="big">Nothing upcoming</div><p class="mut">No events in the next two weeks.</p></div>`;
 return `<div class="list">`+d.events.slice(0,12).map(e=>{const s=new Date(e.start);
@@ -1719,7 +1727,7 @@ r.setProperty('--bg',t.bg);r.setProperty('--ink',t.fg);r.setProperty('--mut',t.m
 r.setProperty('--cyan',t.accent);r.setProperty('--violet',t.accent);r.setProperty('--teal',t.accent);
 r.setProperty('--red',t.red);r.setProperty('--card',t.bg+'cc');r.setProperty('--line',t.muted+'66');}
 deck.innerHTML=
-`<section class="slide cyan"><div class="home-wrap"><div id="date"></div><div class="clock-line"><div id="clock">--:--</div><div id="ampm"></div></div>${weather(d.weather)}</div></section>`+
+`<section class="slide cyan"><div class="home-wrap"><div id="date"></div><div class="clock-line"><div id="clock">--:--</div><div id="ampm"></div></div>${weather(d.weather)}${nextEvent(d.calendar)}</div></section>`+
 slide('teal','Bedroom',home(d.home))+
 `<section class="slide cyan" id="np-slide">${media(d.weave)}</section>`+
 `<section class="slide violet" id="watch-slide">${watchCard(watchData)}</section>`+
