@@ -319,15 +319,23 @@ def get_jobs():
 
 
 # ------------------------------------------------------------------ calendar
-def _dav(method, url, body):
-    req = urllib.request.Request(url, data=body.encode(), method=method)
+def _dav_raw(method, url, body=None, content_type="application/xml", headers=None):
+    data = body.encode() if isinstance(body, str) else body
+    req = urllib.request.Request(url, data=data, method=method)
     token = base64.b64encode(f"{NC_USER}:{NC_PASS}".encode()).decode()
     req.add_header("Authorization", f"Basic {token}")
-    req.add_header("Content-Type", "application/xml")
+    if data is not None:
+        req.add_header("Content-Type", content_type)
     req.add_header("Depth", "1")
     req.add_header("User-Agent", "desk-dashboard/1.0")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
     with urllib.request.urlopen(req, timeout=10) as resp:
-        return resp.read().decode("utf-8", "replace")
+        return resp.status, resp.headers, resp.read().decode("utf-8", "replace")
+
+
+def _dav(method, url, body):
+    return _dav_raw(method, url, body)[2]
 
 
 def _parse_ics(text, cal_name):
@@ -415,48 +423,80 @@ def get_calendar():
 
 
 
+TASK_CAL = "Tasks"
+
+
+def _task_resources(completed=None):
+    """VTODO resources in Riley's Tasks list: uid -> {href, etag, props}.
+
+    completed=None: all; True/False filters on COMPLETED presence.
+    Only ever queries the single Tasks calendar.
+    """
+    if completed is True:
+        comp = '<c:prop-filter name="COMPLETED"/>'
+    elif completed is False:
+        comp = '<c:prop-filter name="COMPLETED"><c:is-not-defined/></c:prop-filter>'
+    else:
+        comp = ''
+    body = ('<?xml version="1.0"?>'
+            '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+            "<d:prop><d:getetag/><c:calendar-data/></d:prop>"
+            '<c:filter><c:comp-filter name="VCALENDAR">'
+            '<c:comp-filter name="VTODO">'
+            + comp +
+            "</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>")
+    resp = _dav("REPORT",
+                f"{NC_URL}/remote.php/dav/calendars/{NC_USER}/{TASK_CAL}/", body)
+    resp = resp.replace("&#13;", "")
+    out = {}
+    for block in re.findall(r"<d:response>(.*?)</d:response>", resp, re.S):
+        href_m = re.search(r"<d:href>([^<]+)</d:href>", block)
+        etag_m = re.search(r"<d:getetag>([^<]*)</d:getetag>", block)
+        todo_m = re.search(r"BEGIN:VTODO(.*?)END:VTODO", block, re.S)
+        if not href_m or not todo_m:
+            continue
+        props = {}
+        for line in re.sub(r"\r?\n[ \t]", "", todo_m.group(1)).splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                props[k.strip().upper()] = v.strip()
+        uid = props.get("UID")
+        if uid:
+            out[uid] = {"href": href_m.group(1),
+                        "etag": (etag_m.group(1).strip() if etag_m else None),
+                        "props": props}
+    return out
+
+
 def get_tasks():
     """Open Nextcloud Tasks (VTODO) via CalDAV, same app password."""
     def fetch():
         if not NC_USER or not NC_PASS:
             return unavailable("Nextcloud credentials not configured")
-        body = ('<?xml version="1.0"?>'
-                '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
-                "<d:prop><c:calendar-data/></d:prop>"
-                '<c:filter><c:comp-filter name="VCALENDAR">'
-                '<c:comp-filter name="VTODO">'
-                '<c:prop-filter name="COMPLETED"><c:is-not-defined/></c:prop-filter>'
-                "</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>")
         tasks = []
         try:
-            for cal in ("Tasks",):
-                resp = _dav("REPORT", f"{NC_URL}/remote.php/dav/calendars/{NC_USER}/{cal}/", body)
-                resp = resp.replace("&#13;", "")
-                for block in re.findall(r"BEGIN:VTODO(.*?)END:VTODO", resp, re.S):
-                    props = {}
-                    for line in re.sub(r"\r?\n[ \t]", "", block).splitlines():
-                        if ":" in line:
-                            k, v = line.split(":", 1)
-                            props[k.strip().upper()] = v.strip()
-                    if props.get("STATUS", "").upper() == "COMPLETED":
-                        continue
-                    due = None
-                    raw = next((v for k, v in props.items() if k.startswith("DUE")), None)
-                    if raw:
-                        try:
-                            if re.fullmatch(r"\d{8}", raw):
-                                due = datetime.strptime(raw, "%Y%m%d").replace(tzinfo=LOCAL_TZ)
-                            elif raw.endswith("Z"):
-                                due = datetime.strptime(raw.rstrip("Z"), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ)
-                            else:
-                                due = datetime.strptime(raw[:15], "%Y%m%dT%H%M%S").replace(tzinfo=LOCAL_TZ)
-                        except ValueError:
-                            due = None
-                    href = None
-                    tasks.append({"title": props.get("SUMMARY", "(untitled)").replace("\\,", ","),
-                                  "due": due.isoformat() if due else None,
-                                  "priority": props.get("PRIORITY"),
-                                  "_sort": due.timestamp() if due else 9e18})
+            for uid, res in _task_resources(completed=False).items():
+                props = res["props"]
+                if props.get("STATUS", "").upper() == "COMPLETED":
+                    continue
+                due = None
+                raw = next((v for k, v in props.items() if k.startswith("DUE")), None)
+                if raw:
+                    try:
+                        if re.fullmatch(r"\d{8}", raw):
+                            due = datetime.strptime(raw, "%Y%m%d").replace(tzinfo=LOCAL_TZ)
+                        elif raw.endswith("Z"):
+                            due = datetime.strptime(raw.rstrip("Z"), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ)
+                        else:
+                            due = datetime.strptime(raw[:15], "%Y%m%dT%H%M%S").replace(tzinfo=LOCAL_TZ)
+                    except ValueError:
+                        due = None
+                tasks.append({"uid": uid,
+                              "title": props.get("SUMMARY", "(untitled)").replace("\\,", ","),
+                              "due": due.isoformat() if due else None,
+                              "priority": props.get("PRIORITY"),
+                              "recurring": "RRULE" in props,
+                              "_sort": due.timestamp() if due else 9e18})
         except urllib.error.HTTPError as e:
             return unavailable(f"Nextcloud CalDAV returned HTTP {e.code}")
         except Exception as e:
@@ -466,6 +506,92 @@ def get_tasks():
             t.pop("_sort", None)
         return {"available": True, "tasks": tasks[:12], "total": len(tasks)}
     return cached("tasks", 120, fetch)
+
+
+def set_task_completed(uid, completed):
+    """Mark one VTODO in Riley's Tasks list completed (or reopen for undo).
+
+    Guard: uid must resolve to a resource inside his Tasks calendar;
+    the href is taken from the CalDAV listing, never from the client.
+    No other CalDAV writes exist in this service.
+    """
+    if not NC_USER or not NC_PASS:
+        return 503, {"error": "Nextcloud credentials not configured"}
+    if not uid or not isinstance(uid, str) or len(uid) > 200:
+        return 400, {"error": "bad uid"}
+    try:
+        resources = _task_resources(completed=None if not completed else False)
+        res = resources.get(uid)
+        if not res:
+            return 404, {"error": "task not found in Tasks list"}
+        href = res["href"]
+        prefix = f"/remote.php/dav/calendars/{NC_USER}/{TASK_CAL}/"
+        if not href.startswith(prefix) or ".." in href or not href.endswith(".ics"):
+            return 403, {"error": "task href outside Tasks list"}
+        if completed and "RRULE" in res["props"]:
+            return 409, {"error": "recurring task: complete it in Nextcloud Tasks"}
+        url = NC_URL + href
+        _, headers, ics = _dav_raw("GET", url)
+        etag = headers.get("ETag") or res["etag"]
+        now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        lines = ics.replace("\r\n", "\n").split("\n")
+        out, in_todo, seen = [], False, set()
+        for line in lines:
+            upper = line.upper()
+            if upper.startswith("BEGIN:VTODO"):
+                in_todo = True
+            elif upper.startswith("END:VTODO"):
+                if in_todo:
+                    if completed:
+                        for key, val in (("STATUS", "COMPLETED"),
+                                         ("PERCENT-COMPLETE", "100"),
+                                         ("COMPLETED", now)):
+                            if key not in seen:
+                                out.append(f"{key}:{val}")
+                    else:
+                        for key, val in (("STATUS", "NEEDS-ACTION"),
+                                         ("PERCENT-COMPLETE", "0")):
+                            if key not in seen:
+                                out.append(f"{key}:{val}")
+                    if "LAST-MODIFIED" not in seen:
+                        out.append(f"LAST-MODIFIED:{now}")
+                in_todo = False
+            elif in_todo and ":" in line:
+                key = line.split(":", 1)[0].split(";")[0].strip().upper()
+                if key == "COMPLETED" and not completed:
+                    continue  # drop completion stamp on reopen
+                if key in ("STATUS", "PERCENT-COMPLETE", "COMPLETED",
+                           "LAST-MODIFIED", "SEQUENCE"):
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    if key == "STATUS":
+                        line = "STATUS:" + ("COMPLETED" if completed else "NEEDS-ACTION")
+                    elif key == "PERCENT-COMPLETE":
+                        line = "PERCENT-COMPLETE:" + ("100" if completed else "0")
+                    elif key == "COMPLETED":
+                        line = f"COMPLETED:{now}"
+                    elif key == "LAST-MODIFIED":
+                        line = f"LAST-MODIFIED:{now}"
+                    elif key == "SEQUENCE":
+                        try:
+                            line = f"SEQUENCE:{int(line.split(':', 1)[1]) + 1}"
+                        except ValueError:
+                            pass
+            out.append(line)
+        new_ics = "\r\n".join(out)
+        if not new_ics.endswith("\r\n"):
+            new_ics += "\r\n"
+        put_headers = {"If-Match": etag} if etag else {}
+        _dav_raw("PUT", url, new_ics, "text/calendar; charset=utf-8", put_headers)
+    except urllib.error.HTTPError as e:
+        return 502, {"error": f"Nextcloud CalDAV returned HTTP {e.code}"}
+    except Exception as e:
+        return 502, {"error": f"Nextcloud CalDAV unreachable ({type(e).__name__})"}
+    with _cache_lock:
+        _cache.pop("tasks", None)
+    return 200, {"ok": True, "uid": uid, "completed": completed}
+
 
 # ------------------------------------------------------------------- weave
 def get_weave():
@@ -622,7 +748,16 @@ body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 .item .t{font-size:30px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item .s{font-size:20px;color:var(--mut);margin-top:2px}
 .item .when{flex:0 0 auto;font-size:26px;font-weight:700;color:var(--cyan)}
-.check{flex:0 0 40px;width:40px;height:40px;border-radius:50%;border:3px solid var(--mut)}
+.check{flex:0 0 52px;width:52px;height:52px;border-radius:50%;border:3px solid var(--mut);background:transparent;color:transparent;font-size:30px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:all .25s ease}
+.check:active{transform:scale(.9)}
+.item{transition:opacity .45s ease,transform .45s ease,max-height .45s ease,padding .45s ease,margin .45s ease;max-height:200px}
+.item.done{opacity:0;transform:translateX(60px)}
+.item.done .check{background:var(--teal);border-color:var(--teal);color:#04121f}
+.item.done .t{text-decoration:line-through}
+.item.gone{max-height:0;padding-top:0;padding-bottom:0;margin-top:-12px;border-width:0;overflow:hidden}
+#toast{position:fixed;left:50%;bottom:7vh;transform:translate(-50%,20px);z-index:9;background:rgba(10,14,24,.92);border:1px solid var(--line);border-radius:999px;padding:16px 30px;font-size:24px;display:flex;gap:26px;align-items:center;opacity:0;pointer-events:none;transition:all .3s ease;max-width:88vw}
+#toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#toast button{background:transparent;border:0;color:var(--cyan);font-size:24px;font-weight:800;cursor:pointer;padding:6px 10px}
 .empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
 #deck{touch-action:pan-x pan-y}
 </style></head><body><div id="shift">
@@ -630,6 +765,7 @@ body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 <button class="edge" id="prev" aria-label="Previous card"></button>
 <button class="edge" id="next" aria-label="Next card"></button>
 <div id="dots"></div>
+<div id="toast"></div>
 </div>
 <script>
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -668,7 +804,7 @@ if(!d.tasks.length)return `<div class="empty"><div class="big">All clear</div><p
 return `<div class="list">`+d.tasks.slice(0,12).map(t=>{const due=t.due?new Date(t.due):null;
 const when=due?due.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):'No due date';
 const over=due&&due<new Date();
-return `<div class="item"><div class="check"></div><div class="main"><div class="t">${esc(t.title)}</div><div class="s">${over?'Overdue':'Due'}</div></div><div class="when">${esc(when)}</div></div>`;}).join('')+`</div>`;}
+return `<div class="item"><button class="check" data-uid="${esc(t.uid)}" data-title="${esc(t.title)}" onclick="completeTask(this)" aria-label="Complete task">\u2713</button><div class="main"><div class="t">${esc(t.title)}</div><div class="s">${over?'Overdue':'Due'}</div></div><div class="when">${esc(when)}</div></div>`;}).join('')+`</div>`;}
 function toggleBtn(e){const dis=e.state==='unavailable'?'disabled':'';
 return `<button class="toggle ${e.state==='on'?'on':''}" ${dis} onclick="toggle('${esc(e.entity_id)}')">${esc(e.state)}</button>`;}
 function home(d){if(!d.available)return unavail(d);let h='';
@@ -706,6 +842,20 @@ async function wcmd(c){try{await fetch('/api/weave/command',{method:'POST',heade
 setTimeout(load,800);}
 async function toggle(id){try{await fetch('/api/ha/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entity_id:id})});}catch(e){}
 setTimeout(load,600);}
+let toastTimer=null;
+function showToast(html){const t=document.getElementById('toast');t.innerHTML=html;t.classList.add('show');
+clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),6000);}
+async function completeTask(btn){const uid=btn.dataset.uid,title=btn.dataset.title;const item=btn.closest('.item');
+if(!uid||item.classList.contains('done'))return;btn.disabled=true;item.classList.add('done');
+setTimeout(()=>item.classList.add('gone'),480);
+window._lastDoneUid=uid;showToast(`<span>Completed \u201c${esc(title)}\u201d</span><button onclick="undoTask(window._lastDoneUid)">Undo</button>`);
+try{const r=await fetch('/api/tasks/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});
+if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.error||('HTTP '+r.status));}}
+catch(err){item.classList.remove('done','gone');btn.disabled=false;
+showToast(`<span>Could not complete: ${esc(err.message)}</span>`);}}
+async function undoTask(uid){document.getElementById('toast').classList.remove('show');
+try{await fetch('/api/tasks/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});}catch(e){}
+load();}
 const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="kicker">${kicker}</div><div class="panel">${inner}</div></section>`;
 async function load(){try{const d=await (await fetch('/api/data')).json();
 const keep=idx;const tops=[...deck.querySelectorAll('.list')].map(l=>l.scrollTop);
@@ -769,6 +919,12 @@ class Handler(BaseHTTPRequestHandler):
             payload = {}
         if self.path == "/api/weave/command":
             code, obj = weave_command(payload.get("command", ""))
+            return self._send(json.dumps(obj), "application/json", code)
+        if self.path == "/api/tasks/complete":
+            code, obj = set_task_completed(payload.get("uid", ""), True)
+            return self._send(json.dumps(obj), "application/json", code)
+        if self.path == "/api/tasks/reopen":
+            code, obj = set_task_completed(payload.get("uid", ""), False)
             return self._send(json.dumps(obj), "application/json", code)
         if self.path == "/api/ha/toggle":
             code, obj = ha_toggle(payload.get("entity_id", ""))
