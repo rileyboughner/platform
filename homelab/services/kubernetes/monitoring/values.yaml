@@ -1,4 +1,4 @@
-# Extracted 2026-12-17 from live Helm release monitoring rev 5 (namespace monitoring).
+# Extracted 2026-12-17 from live Helm release monitoring rev 8 (namespace monitoring).
 # Chart: kube-prometheus-stack 92.3.1 (appVersion v0.94.1), prometheus-community.
 # Secret values replaced with REDACTED - supply real values at install/upgrade
 # time, never commit them. Grafana admin password is chart-generated (not in values).
@@ -25,7 +25,7 @@ grafana:
     server:
       root_url: https://grafana.rileyboughner.dev/
   image:
-    tag: 13.2.8-distroless
+    tag: 13.4.0-distroless
 kubeStateMetrics:
   enabled: true
 nodeExporter:

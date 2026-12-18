@@ -1,7 +1,7 @@
 services:
   cloudflared:
     container_name: cloudflared
-    image: cloudflare/cloudflared:2026.10.0 # pinned 2026-12-17 (was latest)
+    image: cloudflare/cloudflared:2026.12.2 # pinned 2026-12-17 (was latest)
     network_mode: host
     restart: unless-stopped
     mem_limit: 256m

@@ -1,6 +1,6 @@
 services:
   ntfy:
-    image: binwiederhier/ntfy:v2.38.3 # pinned 2026-12-17 (was latest)
+    image: binwiederhier/ntfy:v2.38.4 # pinned 2026-12-17 (was latest)
     container_name: ntfy
     mem_limit: 256m
     healthcheck:

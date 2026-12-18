@@ -13,8 +13,8 @@ all and monitoring's values file was a stub.
 
 | Workload | Namespace | How it's defined | Exposure |
 |---|---|---|---|
-| authentik (SSO for Grafana etc.) | `authentik` | Helm chart `authentik` **2026.8.7** (appVersion 2026.8.7), release rev 2; `authentik/values.yaml` | NodePort 30900 (http) / 30443 (https) |
-| monitoring (Prometheus, Grafana, Alertmanager, node-exporter, kube-state-metrics) | `monitoring` | Helm chart `kube-prometheus-stack` **92.3.1** (appVersion v0.94.1), release rev 5; `monitoring/values.yaml` + `grafana-nodeport.yaml` + dashboard JSON | Grafana NodePort 30300 |
+| authentik (SSO for Grafana etc.) | `authentik` | Helm chart `authentik` **2026.11.1** (appVersion 2026.11.1), release rev 3; `authentik/values.yaml` | NodePort 30900 (http) / 30443 (https) |
+| monitoring (Prometheus, Grafana, Alertmanager, node-exporter, kube-state-metrics) | `monitoring` | Helm chart `kube-prometheus-stack` **92.3.1** (appVersion v0.94.1), release rev 8; `monitoring/values.yaml` + `grafana-nodeport.yaml` + dashboard JSON | Grafana NodePort 30300 |
 | jellyfin | `jellyfin` | Raw manifests in `jellyfin/` (Deployment+Service, manual PV/PVC: config `/mnt/tank/config/jellyfin`, media `/mnt/tank/media` ro) | NodePort 30960 |
 | homer | `default` | Raw manifests in `homer/` (Deployment+Service+Ingress, local-path PVC `homer-config` 1Gi mounted at `/www/assets`) | NodePort 31123 |
 
@@ -24,9 +24,9 @@ Notes:
   password/token, authentik secret_key, postgres passwords, Grafana
   OAuth client secret). Supply real values at install/upgrade time via
   `--set` or a local uncommitted values file. Never commit them.
-- Images: authentik `ghcr.io/goauthentik/server:2026.8.7`, postgres
+- Images: authentik `ghcr.io/goauthentik/server:2026.11.1`, postgres
   `17.11-bookworm` (Bitnami postgresql subchart 18.8.17); Grafana pinned
-  via values to `13.2.8-distroless`; jellyfin `jellyfin/jellyfin:latest`
+  via values to `13.4.0-distroless`; jellyfin `jellyfin/jellyfin:latest`
   and homer `b4bz/homer` (untagged) float.
 - homer's Ingress asks for ingressClass `nginx`, which has no controller
   in this cluster (k3s ships traefik). It is inert; homer is reached via
@@ -46,7 +46,7 @@ Notes:
 # authentik (fill in REDACTED values first, uncommitted)
 helm repo add authentik https://charts.goauthentik.io
 helm install authentik authentik/authentik -n authentik --create-namespace \
-  --version 2026.8.7 -f authentik/values.yaml
+  --version 2026.11.1 -f authentik/values.yaml
 
 # monitoring
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts

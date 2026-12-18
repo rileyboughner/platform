@@ -1,5 +1,5 @@
-# Extracted 2026-12-17 from live Helm release authentik rev 2 (namespace authentik).
-# Chart: authentik 2026.8.7 (appVersion 2026.8.7), https://charts.goauthentik.io
+# Extracted 2026-12-17 from live Helm release authentik rev 3 (namespace authentik).
+# Chart: authentik 2026.11.1 (appVersion 2026.11.1), https://charts.goauthentik.io
 # Secret values replaced with REDACTED - supply real values at install/upgrade
 # time (e.g. --set / a local uncommitted values file), never commit them.
 # authentik.postgresql.password and postgresql.auth.password are the same DB password.
@@ -20,3 +20,8 @@ server:
   service:
     type: NodePort
     nodePortHttp: 30900
+global:
+  env:
+    # Required since authentik 2026.11 (Base URL system setting)
+    - name: AUTHENTIK_WEB__BASE_URL
+      value: https://auth.rileyboughner.dev

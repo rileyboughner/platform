@@ -131,7 +131,7 @@ services:
       - gluetun
 
   lidarr:
-    image: linuxserver/lidarr:3.1.0.4875-ls43 # pinned 2026-12-17 (was latest)
+    image: linuxserver/lidarr:3.1.6.5079-ls53 # pinned 2026-12-17 (was latest)
     container_name: lidarr
     environment:
       - PUID=1000
