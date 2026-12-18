@@ -8,6 +8,7 @@ sources are fetched server-side. Sections whose source is unreachable or
 unconfigured report available=false with a reason -- never invented data.
 """
 import base64
+import hashlib
 import calendar as _calendar
 import http.client
 import json
@@ -818,37 +819,58 @@ def set_task_completed(uid, completed):
 
 
 # ------------------------------------------------------------------- weave
-def get_weave():
+def fetch_weave():
     """Now playing from Weave playback_state (read-only SQLite mount).
 
     Weave's /api/playback needs Riley's session token; reading the DB
-    read-only avoids minting/storing credentials. Display only -- playback
-    commands need an authenticated API session.
+    read-only avoids minting/storing credentials. Uncached: one indexed
+    row read is sub-ms, and the now-playing card polls every 2.5s.
+    Position is extrapolated from updated_at (UTC) while playing so the
+    progress bar is current between Weave's own state writes.
     """
-    def fetch():
+    try:
+        con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
         try:
-            con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
-            try:
-                row = con.execute(
-                    "SELECT p.title,p.artist_name,p.album_name,p.artwork_url,"
-                    "p.is_playing,p.position_secs,p.duration_secs,p.updated_at "
-                    "FROM playback_state p JOIN users u ON u.id=p.user_id "
-                    "WHERE u.username=?", (WEAVE_USER,)).fetchone()
-            finally:
-                con.close()
-        except Exception as e:
-            return unavailable(f"Weave database unreachable ({type(e).__name__})")
-        if not row:
-            return {"available": True, "playing": None}
-        title, artist, album, artwork, is_playing, pos, dur, updated = row
-        return {"available": True, "playing": {
-            "title": title, "artist": artist, "album": album,
-            "artwork_url": artwork, "is_playing": bool(is_playing),
-            "position_secs": pos, "duration_secs": dur,
-            "updated_at": updated}}
-    return cached("weave", 10, fetch)
+            row = con.execute(
+                "SELECT p.title,p.artist_name,p.album_name,p.artwork_url,"
+                "p.is_playing,p.position_secs,p.duration_secs,p.updated_at "
+                "FROM playback_state p JOIN users u ON u.id=p.user_id "
+                "WHERE u.username=?", (WEAVE_USER,)).fetchone()
+        finally:
+            con.close()
+    except Exception as e:
+        return unavailable(f"Weave database unreachable ({type(e).__name__})")
+    if not row:
+        return {"available": True, "playing": None}
+    title, artist, album, artwork, is_playing, pos, dur, updated = row
+    if is_playing and pos is not None and updated:
+        try:
+            upd = datetime.strptime(updated, "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc)
+            pos = pos + max(0.0, (datetime.now(timezone.utc) - upd).total_seconds())
+            if dur:
+                pos = min(pos, dur)
+        except ValueError:
+            pass
+    return {"available": True, "playing": {
+        "title": title, "artist": artist, "album": album,
+        "artwork_url": artwork, "is_playing": bool(is_playing),
+        "position_secs": pos, "duration_secs": dur,
+        "updated_at": updated}}
 
 
+def get_weave():
+    return cached("weave", 2, fetch_weave)
+
+
+def now_playing_etag(data):
+    """ETag over identity/state only (not extrapolated position), so an
+    unchanged track 304s and the client ticks progress locally."""
+    m = data.get("playing") or {}
+    key = json.dumps([data.get("available"), m.get("title"), m.get("artist"),
+                      m.get("artwork_url"), m.get("is_playing"),
+                      m.get("updated_at")], default=str)
+    return '"' + hashlib.sha1(key.encode()).hexdigest() + '"'
 
 def weave_command(command):
     if command not in ("play", "pause", "next", "prev"):
@@ -948,18 +970,22 @@ button.toggle:disabled{opacity:.35;cursor:default}
 #foot{position:fixed;left:5vw;bottom:2.6vh;color:var(--mut);font-size:14px;z-index:5}
 .edge{position:fixed;top:0;bottom:0;width:4vw;z-index:4;background:transparent;border:0;padding:0}
 #prev{left:0}#next{right:0}
-.echo{position:relative;flex:1;display:flex;align-items:center}
-.echo-bg{position:fixed;inset:-60px;z-index:-1;background-size:cover;background-position:center;filter:blur(50px) brightness(.45) saturate(1.4)}
-.echo-in{position:relative;display:flex;gap:3.5vw;align-items:center;padding:1vh 1vw}
-.echo-art{width:min(52vh,34vw);height:min(52vh,34vw);object-fit:cover;transform:scale(1.36);clip-path:inset(13.5% round 24px);border-radius:24px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
-.echo-meta{flex:1;min-width:0}
-.echo-title{font-size:clamp(44px,5.2vw,84px);font-weight:800;letter-spacing:-.03em;line-height:1.05}
-.echo-artist{color:var(--mut);font-size:clamp(22px,2.6vw,38px);margin:1.2vh 0 3vh}
-.echo-bar{height:12px}
-.echo-btns{display:flex;gap:22px;align-items:center;margin-top:3.5vh}
-button.ctl{width:88px;height:88px;border-radius:999px;border:1px solid var(--line);background:rgba(20,30,52,.65);color:var(--ink);font-size:36px;cursor:pointer}
-button.ctl:active{transform:scale(.95)}
-button.ctl.main{width:118px;height:118px;font-size:48px;background:rgba(56,189,248,.85);color:#04121f;border:0}
+.echo{position:relative;flex:1;display:flex;align-items:center;min-height:0}
+.echo-bg{position:fixed;inset:-60px;z-index:-1;background-size:cover;background-position:center;filter:blur(60px) brightness(.4) saturate(1.3)}
+.echo-in{position:relative;display:flex;gap:4vw;align-items:center;width:100%;padding:0}
+.echo-art{flex:0 0 auto;width:min(84vh,45vw);height:min(84vh,45vw);object-fit:cover;transform:scale(1.36);clip-path:inset(13.5% round 28px);border-radius:28px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.echo-meta{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+.echo-title{font-size:clamp(40px,4.4vw,72px);font-weight:800;letter-spacing:-.03em;line-height:1.08;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.echo-artist{color:color-mix(in srgb,var(--ink) 68%,transparent);font-size:clamp(22px,2.5vw,36px);margin:1.4vh 0 4vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.echo-bar{height:6px;margin:0 0 10px;background:color-mix(in srgb,var(--ink) 18%,transparent)}
+.echo-bar i{background:var(--ink);border-radius:999px;transition:width .9s linear}
+.echo-times{display:flex;justify-content:space-between;color:color-mix(in srgb,var(--ink) 68%,transparent);font-size:clamp(16px,1.7vw,22px);font-variant-numeric:tabular-nums}
+.echo-btns{display:flex;gap:28px;align-items:center;justify-content:center;margin-top:4.5vh}
+button.ctl{width:104px;height:104px;border-radius:999px;border:1px solid var(--line);background:color-mix(in srgb,var(--ink) 8%,transparent);backdrop-filter:blur(10px);color:var(--ink);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:transform .12s ease,background .12s ease}
+button.ctl svg{width:42px;height:42px;fill:currentColor}
+button.ctl:active{transform:scale(.93);background:color-mix(in srgb,var(--ink) 18%,transparent)}
+button.ctl.main{width:148px;height:148px;background:var(--ink);color:var(--bg);border:0;box-shadow:0 18px 44px rgba(0,0,0,.45)}
+button.ctl.main svg{width:58px;height:58px}
 body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 @media(max-aspect-ratio:1/1){.home-grid{grid-template-columns:1fr}#clock{font-size:22vw}}
 
@@ -1048,6 +1074,7 @@ if(d.containers)h+=row('Containers',`<span class="pill">${d.containers.running} 
 h+=row('Tank',`<span class="mut">${d.tank_used_percent}% used · ${d.tank_free_tb} TB free</span>`);
 if(d.backup_age_hours!=null)h+=row('Last backup',`<span class="pill ${d.backup_age_hours>36?'warn':''}">${d.backup_age_hours}h ago</span>`);
 return h;}
+const ICO={play:'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',pause:'<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',prev:'<svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>',next:'<svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>'};
 function media(d){if(!d.available)return unavail(d);
 if(!d.playing)return `<div class="big">Nothing playing</div><p class="mut">Weave has no playback yet.</p>`;
 const m=d.playing;const mm=s=>s==null?'':Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
@@ -1058,12 +1085,26 @@ if(art)h+=`<div class="echo-bg" style="background-image:url('${art}')"></div>`;
 h+='<div class="echo-in">';
 if(art)h+=`<img class="echo-art" src="${art}" alt="">`;
 h+=`<div class="echo-meta"><div class="echo-title">${esc(m.title)}</div><div class="echo-artist">${esc([m.artist,m.album].filter(Boolean).join(' \u00b7 '))}</div>`;
-h+=`<div class="bar echo-bar"><i style="width:${pct}%"></i></div><div class="mut">${mm(m.position_secs)}${m.duration_secs?' / '+mm(m.duration_secs):''} \u00b7 ${m.is_playing?'playing':'paused'} on Weave</div>`;
-h+=`<div class="echo-btns"><button class="ctl" onclick="wcmd('prev')" aria-label="Previous">\u23ee</button><button class="ctl main" onclick="wcmd('${m.is_playing?'pause':'play'}')" aria-label="Play or pause">${m.is_playing?'\u23f8':'\u25b6'}</button><button class="ctl" onclick="wcmd('next')" aria-label="Next">\u23ed</button></div>`;
+h+=`<div class="bar echo-bar"><i id="np-fill" style="width:${pct}%"></i></div><div class="echo-times"><span id="np-pos">${mm(m.position_secs)}</span><span>${m.is_playing?'Playing':'Paused'} \u00b7 Weave</span><span>${mm(m.duration_secs)}</span></div>`;
+h+=`<div class="echo-btns"><button class="ctl" onclick="wcmd('prev')" aria-label="Previous">${ICO.prev}</button><button class="ctl main" id="np-play" onclick="wcmd('${m.is_playing?'pause':'play'}')" aria-label="Play or pause">${m.is_playing?ICO.pause:ICO.play}</button><button class="ctl" onclick="wcmd('next')" aria-label="Next">${ICO.next}</button></div>`;
 h+='</div></div></div>';
 return h;}
-async function wcmd(c){try{await fetch('/api/weave/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});}catch(e){}
-setTimeout(load,800);}
+let npSig='',npPos=0,npDur=0,npPlaying=false,npAt=0,npEtag='';
+const mmss=v=>v==null?'':Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
+function npTick(){const f=document.getElementById('np-fill'),p=document.getElementById('np-pos');if(!f||!p)return;
+let pos=npPos+(npPlaying?(Date.now()-npAt)/1000:0);if(npDur)pos=Math.min(pos,npDur);
+f.style.width=(npDur?100*pos/npDur:0)+'%';p.textContent=mmss(pos);}
+function npRender(d){const sec=document.getElementById('np-slide');if(!sec||!d)return;
+const sig=d.available&&d.playing?[d.playing.title,d.playing.artist,d.playing.artwork_url,d.playing.is_playing].join('|'):(d.available?'none':'unavail');
+if(d.playing){npPos=d.playing.position_secs||0;npDur=d.playing.duration_secs||0;npPlaying=!!d.playing.is_playing;npAt=Date.now();}
+if(sig!==npSig){npSig=sig;sec.innerHTML='<div class="kicker">Now playing \u00b7 Weave</div>'+media(d);}
+npTick();}
+async function pollNP(){try{const r=await fetch('/api/now-playing',{headers:npEtag?{'If-None-Match':npEtag}:{}});
+if(r.status===304){npTick();return;}npEtag=r.headers.get('ETag')||npEtag;npRender(await r.json());}catch(e){}}
+async function wcmd(c){if(c==='play'||c==='pause'){npPos=npPos+(npPlaying?(Date.now()-npAt)/1000:0);npAt=Date.now();npPlaying=(c==='play');
+const b=document.getElementById('np-play');if(b){b.innerHTML=npPlaying?ICO.pause:ICO.play;b.setAttribute('onclick',`wcmd('${npPlaying?'pause':'play'}')`);}}
+try{await fetch('/api/weave/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});}catch(e){}
+setTimeout(pollNP,350);setTimeout(pollNP,1200);}
 async function toggle(id){try{await fetch('/api/ha/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entity_id:id})});}catch(e){}
 setTimeout(load,600);}
 let toastTimer=null;
@@ -1093,18 +1134,18 @@ r.setProperty('--red',t.red);r.setProperty('--card',t.bg+'cc');r.setProperty('--
 deck.innerHTML=
 `<section class="slide cyan"><div class="home-grid"><div><div id="clock">--:--</div><div id="date"></div></div><div class="panel"><div class="kicker">Weather</div>${weather(d.weather)}</div></div></section>`+
 slide('teal','Bedroom',home(d.home))+
-`<section class="slide cyan"><div class="kicker">Now playing \u00b7 Weave</div>${media(d.weave)}</section>`+
+`<section class="slide cyan" id="np-slide"><div class="kicker">Now playing \u00b7 Weave</div>${media(d.weave)}</section>`+
 slide('violet','Up next \u00b7 Nextcloud',calendar(d.calendar))+
 slide('amber','Tasks',tasks(d.tasks))+
 slide('violet','Server',server(d.server));
 total=deck.children.length;
 document.getElementById('dots').innerHTML=Array.from({length:total},()=>'<span class="dot"></span>').join('');
-tick();deck.querySelectorAll('.list').forEach((l,i)=>{if(tops[i])l.scrollTop=tops[i];});deck.scrollLeft=keep*deck.clientWidth;idx=keep;paintDots();
+tick();npSig='';npRender(d.weave);deck.querySelectorAll('.list').forEach((l,i)=>{if(tops[i])l.scrollTop=tops[i];});deck.scrollLeft=keep*deck.clientWidth;idx=keep;paintDots();const hh=parseInt(location.hash.slice(1));if(!isNaN(hh)&&hh>=0&&hh<total){idx=hh;deck.scrollLeft=idx*deck.clientWidth;paintDots();}
 
 }catch(e){deck.innerHTML='<section class="slide"><div class="big">Error</div><p class="mut">'+esc(e.message)+'</p></section>';}}
 
 // native nested scrolling: browser direction-locks list (pan-y) vs deck (pan-x)
-load();setInterval(load,30000);
+load();setInterval(load,30000);setInterval(pollNP,2500);setInterval(npTick,1000);
 </script></body></html>
 """
 
@@ -1113,18 +1154,28 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, body, content_type, code=200):
+    def _send(self, body, content_type, code=200, headers=None):
         b = body.encode() if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(b)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(b)
+        if b:
+            self.wfile.write(b)
 
     def do_GET(self):
         if self.path in ("/", "/index.html"):
             return self._send(PAGE, "text/html; charset=utf-8")
+        if self.path.split("?")[0] == "/api/now-playing":
+            data = fetch_weave()
+            etag = now_playing_etag(data)
+            if self.headers.get("If-None-Match") == etag:
+                return self._send(b"", "application/json", 304, {"ETag": etag})
+            return self._send(json.dumps(data), "application/json",
+                              headers={"ETag": etag})
         if self.path == "/healthz":
             return self._send('{"ok":true}', "application/json")
         if self.path == "/api/data":
