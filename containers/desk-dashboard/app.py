@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Platform -- desk dashboard + fleet settings for Riley's S22 Ultra kiosk.
+"""Dashboard -- S22 desk screen + fleet settings for Riley's kiosk.
 
-Renamed from Desk Dashboard 2026-12-18 (Riley): Platform is the
-settings + dashboard combined. Service/container/URL names stay
-(desk-dashboard, :8104) so nothing breaks; branding is Platform.
+Naming (Riley, 2026-12-18): Dashboard is this S22 side screen
+(desk-dashboard, :8104); Platform is the server-metrics web app
+(dashboard/, dashboard.rileyboughner.dev) where fleet settings and
+users are managed. The gear sheet here edits the same shared
+settings/users for convenience.
 Universal fleet settings (accent, glass, radius, night mode,
 auto-return) live in SETTINGS_FILE and are served at /api/settings
 for the other fleet apps (Reel/Weave/Practice/Beast) to consume
@@ -74,11 +76,11 @@ THEME_HUB = os.environ.get("THEME_HUB_URL", "http://100.124.77.118:8765").rstrip
 # missed it and fell back to the firewalled hub with a 5s timeout on
 # every 20s cache expiry, making /api/data take ~5s.
 THEME_FILE = os.environ.get("THEME_FILE", "/app/theme/theme-state.json")
-# Platform universal settings, persisted in a rw bind mount (compose:
+# Universal fleet settings, persisted in a rw bind mount (compose:
 # ./settings:/app/settings). Tailnet binding is the auth boundary,
 # same as the HA toggles.
 SETTINGS_FILE = os.environ.get("SETTINGS_FILE", "/app/settings/settings.json")
-# Platform user management proxies to Weave's internal user API; the
+# User management proxies to Weave's internal user API; the
 # secret lives only in this container's .env + Weave's .env.
 PLATFORM_SECRET = os.environ.get("PLATFORM_INTERNAL_SECRET", "").strip()
 NC_USER = os.environ.get("NEXTCLOUD_USER", "").strip()
@@ -1177,7 +1179,7 @@ def get_theme():
     return cached("theme", 20, fetch)
 
 # ------------------------------------------------------- platform settings
-# Universal fleet settings, edited from the Platform settings sheet.
+# Universal fleet settings, edited from the Platform/Dashboard sheet.
 # Defaults are the shared design tokens (docs/design-system.md).
 SETTINGS_DEFAULTS = {
     "accent": "#1ed760",
@@ -1249,7 +1251,7 @@ def settings_payload():
 
 
 # --------------------------------------------------------- user management
-# Weave is the identity store for the fleet. Platform manages users via
+# Weave is the identity store for the fleet. Platform/Dashboard manage users via
 # Weave's internal API (x-internal-secret, server-side only): create,
 # admin flag, per-app access (weave/reel/practice/beast/platform).
 # Admins implicitly have every app; access rows gate non-admins.
@@ -1283,8 +1285,8 @@ PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="color-scheme" content="dark">
-<title>Platform</title>
-<meta name="apple-mobile-web-app-title" content="Platform">
+<title>Dashboard</title>
+<meta name="apple-mobile-web-app-title" content="Dashboard">
 <style>
 /* Shared design tokens: seamless glass over the dynamic dotfiles theme
    (JS sets --bg/--ink/--mut/--cyan/--violet/--teal/--red live from the
@@ -1518,14 +1520,14 @@ button.pctl.main svg{width:56px;height:56px}
 <button class="edge" id="prev" aria-label="Previous card"></button>
 <button class="edge" id="next" aria-label="Next card"></button>
 <div id="dots"></div>
-<button id="gear" onclick="openSettings()" aria-label="Platform settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+<button id="gear" onclick="openSettings()" aria-label="Dashboard settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 <div id="settings"><div class="sheet">
-<h1>Platform</h1><p class="sub">Universal settings for your fleet of apps. Changes save on the server and apply here right away; other apps read them from Platform.</p>
+<h1>Dashboard</h1><p class="sub">Universal settings for your fleet of apps. Changes save on the server and apply here and in Platform right away; other apps read them from Platform.</p>
 <div class="srow"><span>Accent color<span class="hint">Buttons, toggles, progress, active states</span></span><span class="swatches" id="s-swatches"></span></div>
 <div class="srow"><span>Glass<span class="hint">How frosted the panels are</span></span><input type="range" id="s-glass" min="0" max="16" step="1"></div>
 <div class="srow"><span>Corner radius<span class="hint">Cards and buttons</span></span><input type="range" id="s-radius" min="0" max="28" step="2"></div>
 <div class="srow"><span>Night mode<span class="hint">Dim red 8 PM to 5 AM</span></span><button class="switch" id="s-night" onclick="setSetting('night_mode',!PSET.night_mode)" aria-label="Toggle night mode"><i></i></button></div>
-<div class="srow"><span>Return to clock<span class="hint">Idle time before Platform goes home</span></span><span class="seg" id="s-return"></span></div>
+<div class="srow"><span>Return to clock<span class="hint">Idle time before Dashboard goes home</span></span><span class="seg" id="s-return"></span></div>
 <div class="srow"><span>Users<span class="hint">One account for the fleet. Admins get every app; toggles grant non-admins per app.</span></span></div>
 <div id="u-list"><p class="sub">Loading users\u2026</p></div>
 <div class="uform"><input id="u-name" placeholder="Username" autocomplete="off"><input id="u-pass" type="password" placeholder="Password" autocomplete="new-password"><button id="u-create" onclick="createUser()">Create user</button></div>
@@ -1894,7 +1896,7 @@ async function undoTask(uid){document.getElementById('toast').classList.remove('
 try{await fetch('/api/tasks/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});}catch(e){}
 load();}
 const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="panel">${inner}</div></section>`;
-/* Platform universal settings: server-persisted, applied live as CSS
+/* Universal fleet settings: server-persisted, applied live as CSS
    tokens. /api/data carries them every 30s; the sheet POSTs changes. */
 let PSET={accent:'#1ed760',glass:.06,radius:16,night_mode:true,auto_return_mins:3};
 const ACCENTS=['#1ed760','#38bdf8','#a78bfa','#fbbf24','#f472b6','#60a5fa','#e6e6e6'];
@@ -1922,7 +1924,7 @@ document.getElementById('s-radius').addEventListener('input',e=>setSetting('radi
 function openSettings(){paintSettings();loadUsers();document.getElementById('settings').classList.add('open');lastTouch=Date.now();}
 function closeSettings(){document.getElementById('settings').classList.remove('open');lastTouch=Date.now();}
 document.getElementById('settings').addEventListener('click',e=>{if(e.target.id==='settings')closeSettings();});
-/* Platform user management: proxies to Weave internal API server-side. */
+/* User management: proxies to Weave internal API server-side. */
 const FLEET=['weave','reel','practice','beast','platform'];
 let USERS=[],newApps=new Set(['weave']),newAdmin=false;
 function uMsg(m){document.getElementById('u-msg').textContent=m||'';}
@@ -1962,7 +1964,7 @@ const keep=idx;const tops=[...deck.querySelectorAll('.list')].map(l=>l.scrollTop
 if(d.theme){const r=document.documentElement.style,t=d.theme;
 r.setProperty('--bg',t.bg);r.setProperty('--ink',t.fg);r.setProperty('--mut',t.muted);
 r.setProperty('--cyan',t.accent);r.setProperty('--violet',t.accent);r.setProperty('--teal',t.accent);
-r.setProperty('--red',t.red);/* accent/glass/radius come from Platform settings */}
+r.setProperty('--red',t.red);/* accent/glass/radius come from universal settings */}
 if(d.settings)applySettings(d.settings.settings||d.settings);
 deck.innerHTML=
 `<section class="slide cyan"><div class="home-wrap"><div id="date"></div><div class="clock-line"><div id="clock">--:--</div><div id="ampm"></div></div>${weather(d.weather)}${nextEvent(d.calendar)}</div></section>`+

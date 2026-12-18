@@ -3,7 +3,7 @@ services:
     build:
       context: ..
       dockerfile: dashboard/Dockerfile
-    image: dashboard:20261217 # local build, date-tagged 2026-12-17; WUD cannot watch local builds
+    image: dashboard:20261218 # Platform (server metrics); local build, WUD cannot watch local builds
     container_name: dashboard
     mem_limit: 1g
     healthcheck:
@@ -23,6 +23,10 @@ services:
       - KUBECONFIG=/kube/k3s.yaml
       - K8S_API_SERVER=https://192.168.1.2:6443
       - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:-}
+      # Fleet user management proxies to Weave (docker_default below);
+      # secret in .env (600), same value as desk-dashboard's.
+      - WEAVE_URL=${WEAVE_URL:-http://docker-weave-server-1:4533}
+      - PLATFORM_INTERNAL_SECRET=${PLATFORM_INTERNAL_SECRET:-}
     volumes:
       # Seerr's API key.
       - /mnt/tank/services/jellyseer/settings.json:/mnt/tank/services/jellyseer/settings.json:ro
@@ -38,12 +42,20 @@ services:
       # Read-only access to service data for the per-group storage totals.
       - /mnt/tank:/mnt/tank:ro
       - /var/lib/rancher/k3s/storage:/var/lib/rancher/k3s/storage:ro
+      # Universal fleet settings, shared rw with the S22 Dashboard
+      # (same settings.json; Platform is where Riley edits them).
+      - /home/admin/.platform/containers/desk-dashboard/settings:/app/settings
     networks:
       - proxy_net
       - arr_net
+      # Weave server lives only on docker_default (same join the S22
+      # Dashboard uses for now-playing/user proxying).
+      - docker_default
 
 networks:
   proxy_net:
     external: true
   arr_net:
+    external: true
+  docker_default:
     external: true

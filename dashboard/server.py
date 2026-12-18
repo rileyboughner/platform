@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""Dashboard backend: reads secrets server-side, never echoes them, and
-proxies a handful of homelab APIs into one glanceable JSON payload."""
+"""Platform backend: server-metrics web app + fleet settings/users.
+
+Naming (Riley, 2026-12-18): Platform is this server-metrics website
+(dashboard.rileyboughner.dev, :8099; container/dir/hostname keep the
+old "dashboard" name so nothing breaks). Dashboard is the S22 desk
+screen (containers/desk-dashboard, :8104). Both share the universal
+settings file and the Weave-backed user store; Platform is where
+Riley manages them. Reads secrets server-side, never echoes them."""
 
 import hmac
 import http.client
@@ -14,6 +20,7 @@ import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http import cookies as http_cookies
@@ -50,6 +57,14 @@ K8S_API_SERVER = os.environ.get("K8S_API_SERVER", "https://192.168.1.2:6443")
 
 DASHBOARD_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
 
+# Fleet settings/users (shared with the S22 Dashboard): universal
+# settings live in the same settings.json the desk dashboard mounts;
+# user management proxies to Weave's internal API with a shared
+# secret that lives only in .env (same value as desk-dashboard's).
+WEAVE_URL = os.environ.get("WEAVE_URL", "http://docker-weave-server-1:4533").rstrip("/")
+PLATFORM_SECRET = os.environ.get("PLATFORM_INTERNAL_SECRET", "")
+SETTINGS_FILE = os.environ.get("SETTINGS_FILE", "/app/settings/settings.json")
+
 # Friendly display names for services whose container/pod name does not say
 # what the service does. Keys are the real container/pod names; values are
 # what the Services list shows (and sorts/filters on). Add entries here as
@@ -64,6 +79,8 @@ DISPLAY_NAMES = {
     "reel-reel-web-1": "Reel web",
     "docker-weave-server-1": "Weave server",
     "docker-weave-web-1": "Weave web",
+    "dashboard": "Platform (server metrics)",
+    "desk-dashboard": "Dashboard (S22 desk screen)",
 }
 
 
@@ -95,7 +112,7 @@ GROUPS = {
     "Files & Sync": ["nextcloud", "nextcloud-db", "nextcloud-redis", "syncthing", "radicale"],
     "Home": ["homeassistant", "frigate"],
     "Apps": [
-        "beast", "class", "dashboard", "goals", "gitea", "minecraft", "mc-ondemand", "practice",
+        "beast", "class", "dashboard", "desk-dashboard", "goals", "gitea", "minecraft", "mc-ondemand", "practice",
         "docker-weave-web-1", "docker-weave-server-1", "homer",
     ],
     "Network & Auth": [
@@ -772,6 +789,110 @@ def _storage_ready():
         return _storage_state["ready"]
 
 
+
+# ------------------------------------------------------- platform settings
+# Universal fleet settings (accent/glass/radius/night mode/auto-return),
+# shared file with the S22 Dashboard; edited from the Platform sheet.
+SETTINGS_DEFAULTS = {
+    "accent": "#1ed760",
+    "glass": 0.06,
+    "radius": 16,
+    "night_mode": True,
+    "auto_return_mins": 3,
+}
+_settings_lock = threading.Lock()
+
+
+def _clean_settings(raw):
+    out = dict(SETTINGS_DEFAULTS)
+    if not isinstance(raw, dict):
+        return out
+    accent = str(raw.get("accent", "")).strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", accent):
+        out["accent"] = accent
+    try:
+        out["glass"] = min(0.16, max(0.0, float(raw.get("glass", out["glass"]))))
+    except (TypeError, ValueError):
+        pass
+    try:
+        out["radius"] = int(min(28, max(0, float(raw.get("radius", out["radius"])))))
+    except (TypeError, ValueError):
+        pass
+    if isinstance(raw.get("night_mode"), bool):
+        out["night_mode"] = raw["night_mode"]
+    try:
+        mins = int(raw.get("auto_return_mins", out["auto_return_mins"]))
+        if mins in (0, 1, 3, 5, 10):
+            out["auto_return_mins"] = mins
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def get_settings():
+    try:
+        with open(SETTINGS_FILE) as f:
+            return _clean_settings(json.load(f))
+    except Exception:
+        return dict(SETTINGS_DEFAULTS)
+
+
+def save_settings(raw):
+    settings = _clean_settings({**get_settings(), **(raw or {})})
+    with _settings_lock:
+        os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
+        tmp = SETTINGS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(settings, f, indent=2)
+        # Shared with the S22 Dashboard (uid 1001); this container runs
+        # as root, so keep the file writable by both.
+        os.chmod(tmp, 0o666)
+        os.replace(tmp, SETTINGS_FILE)
+    return settings
+
+
+def settings_payload():
+    st = get_settings()
+    return {"app": "platform", "settings": st, "tokens": {
+        "--accent": st["accent"],
+        "--accent-dim": f"color-mix(in srgb, {st['accent']} 16%, transparent)",
+        "--glass": f"rgba(255,255,255,{st['glass']})",
+        "--glass-border": f"rgba(255,255,255,{round(st['glass'] + 0.02, 3)})",
+        "--radius-card": f"{st['radius']}px",
+        "--radius-btn": f"{max(0, st['radius'] - 4)}px",
+        "--radius-pill": "999px",
+    }}
+
+
+# --------------------------------------------------------- user management
+# Weave is the identity store for the fleet. Platform manages users via
+# Weave's internal API (x-internal-secret, server-side only): create,
+# admin flag, per-app access (weave/reel/practice/beast/platform).
+FLEET_APPS = ("weave", "reel", "practice", "beast", "platform")
+
+
+def weave_users(method, path="/api/internal/users", payload=None):
+    if not PLATFORM_SECRET:
+        return 503, {"error": "user management not configured"}
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(
+        f"{WEAVE_URL}{path}", data=data, method=method,
+        headers={"Content-Type": "application/json",
+                 "x-internal-secret": PLATFORM_SECRET,
+                 "User-Agent": "platform/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = resp.read()
+            return resp.status, (json.loads(body) if body else {})
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except Exception:
+            return e.code, {"error": f"Weave returned {e.code}"}
+    except Exception as e:
+        return 502, {"error": f"Weave unreachable ({type(e).__name__})"}
+
+
 # ------------------------------------------------------------------ auth --
 
 SESSION_COOKIE = "dashboard_session"
@@ -813,7 +934,7 @@ def _render_login(error=None):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dashboard login</title>
+<title>Platform login</title>
 <style>
   :root {{
     --color-semantic-background: #0b0b0c;
@@ -823,7 +944,7 @@ def _render_login(error=None):
     --color-semantic-text-muted: #8a8a90;
     --color-semantic-border: #2e2e33;
     --color-semantic-error: #c07a7a;
-    --color-semantic-accent: #d4d4d8;
+    --color-semantic-accent: {get_settings()["accent"]};
   }}
   * {{ box-sizing: border-box; }}
   body {{
@@ -871,7 +992,7 @@ def _render_login(error=None):
 </head>
 <body>
   <form method="POST" action="/login">
-    <h1>Dashboard</h1>
+    <h1>Platform</h1>
     {error_html}
     <input type="password" name="password" placeholder="Password" autofocus>
     <button type="submit">Log in</button>
@@ -912,6 +1033,7 @@ def build_payload():
         "group_order": GROUP_ORDER,
         "group_storage": _group_storage_totals(entries),
         "storage_ready": _storage_ready(),
+        "settings": settings_payload(),
     }
 
 
@@ -969,6 +1091,14 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return _valid_session(self._get_cookie(SESSION_COOKIE))
 
+    def _read_json_body(self):
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        raw = self.rfile.read(length) if length else b""
+        try:
+            return json.loads(raw or b"{}")
+        except Exception:
+            return {}
+
     def _read_form_body(self):
         length = int(self.headers.get("Content-Length", 0) or 0)
         raw = self.rfile.read(length) if length else b""
@@ -1006,6 +1136,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(build_payload())
             return
 
+        if path == "/api/settings":
+            self._send_json(settings_payload())
+            return
+
+        if path == "/api/users":
+            code, obj = weave_users("GET")
+            self._send_json(obj, status=code)
+            return
+
         self.send_response(404)
         self.end_headers()
 
@@ -1023,6 +1162,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "unauthorized"}, status=401)
             return
 
+        if path == "/api/settings":
+            try:
+                saved = save_settings(self._read_json_body())
+            except Exception as e:
+                self._send_json(
+                    {"error": f"settings not saved ({type(e).__name__})"}, status=500)
+                return
+            self._send_json({"app": "platform", "settings": saved})
+            return
+
+        if path == "/api/users":
+            code, obj = weave_users("POST", payload=self._read_json_body())
+            self._send_json(obj, status=code)
+            return
+
         m = DOCKER_ACTION_RE.match(path)
         if m:
             self._handle_docker_action(m.group(1), m.group(2))
@@ -1035,6 +1189,26 @@ class Handler(BaseHTTPRequestHandler):
 
         self.send_response(404)
         self.end_headers()
+
+    def _user_route(self, method):
+        path = self.path.split("?", 1)[0]
+        m = re.fullmatch(r"/api/users/([A-Za-z0-9-]+)", path)
+        if not m:
+            self.send_response(404)
+            self.end_headers()
+            return
+        if not self._is_authenticated():
+            self._send_json({"error": "unauthorized"}, status=401)
+            return
+        payload = self._read_json_body() if method == "PATCH" else None
+        code, obj = weave_users(method, f"/api/internal/users/{m.group(1)}", payload)
+        self._send_json(obj, status=code)
+
+    def do_PATCH(self):
+        self._user_route("PATCH")
+
+    def do_DELETE(self):
+        self._user_route("DELETE")
 
     def _handle_login_post(self):
         fields = self._read_form_body()
@@ -1070,7 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "invalid container name"}, status=400)
             return
         if name == "dashboard" and action == "stop":
-            self._send_json({"error": "refusing to stop the dashboard itself"}, status=403)
+            self._send_json({"error": "refusing to stop Platform itself"}, status=403)
             return
         try:
             status = _docker_socket_post(f"/containers/{name}/{action}")

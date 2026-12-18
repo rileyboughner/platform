@@ -1,4 +1,21 @@
-# dashboard
+# Platform (dashboard/)
+
+**Platform** is the server-metrics web app (Riley, 2026-12-18):
+server/container status plus fleet settings and user management.
+**Dashboard** is the S22 desk screen (`containers/desk-dashboard`,
+:8104). This app's dir/container/hostname keep the old `dashboard`
+name (`dashboard.rileyboughner.dev`, :8099) so nothing breaks;
+branding is Platform. Gear button (top right) opens the settings
+sheet: accent color, glass, corner radius, night mode, return-to-
+clock (the last two drive the S22 Dashboard), and Users — create
+users, admin flag, per-app access (Weave/Reel/Practice/Beast/
+Platform), delete. Settings persist in the shared
+`containers/desk-dashboard/settings/settings.json` (rw bind mount)
+and apply live here and on the Dashboard; users proxy server-side
+to Weave's internal API (`PLATFORM_INTERNAL_SECRET` in `.env`, same
+value as desk-dashboard's). `GET/POST /api/settings`,
+`GET/POST /api/users`, `PATCH/DELETE /api/users/<id>` — all behind
+the same login session as the rest of Platform.
 
 Password-protected. Services card groups every Docker container and
 Kubernetes pod by purpose, with per-group storage totals and
@@ -35,7 +52,7 @@ clears the cookie.
 - `GET /api/all` — the full dashboard payload (seerr, server, docker,
   kubernetes, group_order, group_storage, storage_ready).
 - `POST /api/docker/<name>/start` / `/stop` — start or stop a Docker
-  container via the Docker socket. The dashboard's own container
+  container via the Docker socket. Platform's own container
   refuses `/stop`.
 - `POST /api/k8s/<namespace>/<deployment|statefulset>/<name>/start` / `/stop`
   — scale the owning Deployment/StatefulSet to 0 (stop) or back to its

@@ -491,3 +491,195 @@ if (logoutBtn) {
 
 refresh();
 setInterval(refresh, REFRESH_MS);
+
+/* Platform universal settings + user management. Settings are shared
+   with the S22 Dashboard (same server file); users proxy to Weave. */
+const escHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+}[c]));
+let PSET = { accent: "#1ed760", glass: 0.06, radius: 16, night_mode: true, auto_return_mins: 3 };
+const ACCENTS = ["#1ed760", "#38bdf8", "#a78bfa", "#fbbf24", "#f472b6", "#60a5fa", "#e6e6e6"];
+
+function applySettings(st) {
+  if (!st) return;
+  PSET = { ...PSET, ...st };
+  const r = document.documentElement.style;
+  r.setProperty("--accent", PSET.accent);
+  r.setProperty("--accent-dim", `color-mix(in srgb, ${PSET.accent} 16%, transparent)`);
+  r.setProperty("--color-semantic-accent", PSET.accent);
+  r.setProperty("--glass", `rgba(255,255,255,${PSET.glass})`);
+  r.setProperty("--glass-border", `rgba(255,255,255,${(PSET.glass + 0.02).toFixed(3)})`);
+  r.setProperty("--radius-card", PSET.radius + "px");
+  r.setProperty("--radius-btn", Math.max(0, PSET.radius - 4) + "px");
+  paintSettings();
+}
+
+function paintSettings() {
+  const sw = document.getElementById("s-swatches");
+  if (!sw) return;
+  sw.innerHTML = ACCENTS.map((c) =>
+    `<button type="button" class="swatch${c === PSET.accent ? " sel" : ""}" style="background:${c}" data-accent="${c}" aria-label="Accent ${c}"></button>`
+  ).join("") +
+    `<input type="color" id="s-accent-custom" value="${PSET.accent}" aria-label="Custom accent color">`;
+  sw.querySelectorAll("[data-accent]").forEach((b) =>
+    b.addEventListener("click", () => setSetting("accent", b.dataset.accent)));
+  document.getElementById("s-accent-custom")
+    .addEventListener("change", (e) => setSetting("accent", e.target.value));
+  document.getElementById("s-glass").value = Math.round(PSET.glass * 100);
+  document.getElementById("s-radius").value = PSET.radius;
+  document.getElementById("s-night").classList.toggle("on", !!PSET.night_mode);
+  const seg = document.getElementById("s-return");
+  seg.innerHTML = [0, 1, 3, 5, 10].map((m) =>
+    `<button type="button" class="${m === PSET.auto_return_mins ? "sel" : ""}" data-mins="${m}">${m === 0 ? "Off" : m + "m"}</button>`
+  ).join("");
+  seg.querySelectorAll("[data-mins]").forEach((b) =>
+    b.addEventListener("click", () => setSetting("auto_return_mins", +b.dataset.mins)));
+}
+
+let saveTimer = null;
+function setSetting(k, v) {
+  applySettings({ [k]: v });
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(PSET),
+      });
+      if (r.ok) applySettings((await r.json()).settings);
+    } catch (e) { /* next refresh re-reads server state */ }
+  }, 250);
+}
+
+async function loadSettings() {
+  try {
+    const r = await fetch("/api/settings");
+    if (r.ok) applySettings((await r.json()).settings);
+  } catch (e) { /* defaults stand */ }
+}
+
+function openSettings() {
+  paintSettings();
+  loadUsers();
+  document.getElementById("settings").classList.add("open");
+}
+function closeSettings() {
+  document.getElementById("settings").classList.remove("open");
+}
+
+const FLEET = ["weave", "reel", "practice", "beast", "platform"];
+let USERS = [], newApps = new Set(["weave"]), newAdmin = false;
+function uMsg(m) { document.getElementById("u-msg").textContent = m || ""; }
+
+async function loadUsers() {
+  try {
+    const r = await fetch("/api/users");
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    USERS = d.users || d;
+    paintUsers();
+  } catch (e) {
+    document.getElementById("u-list").innerHTML =
+      '<p class="sub">Users unavailable: ' + escHtml(e.message) + "</p>";
+  }
+}
+
+function paintUsers() {
+  document.getElementById("u-list").innerHTML = USERS.map((u) => `
+    <div class="urow"><div class="uhead"><span class="uname">${escHtml(u.username)}</span>
+    <span class="adminlab">Admin</span>
+    <button type="button" class="switch${u.is_admin ? " on" : ""}" data-admin="${u.id}" aria-label="Toggle admin for ${escHtml(u.username)}"><i></i></button>
+    <button type="button" class="udel" data-del="${u.id}">Delete</button></div>
+    <div class="uchips">${FLEET.map((a) =>
+      `<button type="button" class="uchip${(u.apps || []).includes(a) ? " on" : ""}" data-app="${u.id}:${a}">${a}</button>`).join("")}</div></div>`
+  ).join("");
+  document.querySelectorAll("[data-admin]").forEach((b) => b.addEventListener("click", () => {
+    const u = USERS.find((x) => x.id === b.dataset.admin);
+    if (u) patchUser(u.id, { is_admin: !u.is_admin });
+  }));
+  document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
+    const u = USERS.find((x) => x.id === b.dataset.del);
+    if (u) deleteUser(u.id, u.username);
+  }));
+  document.querySelectorAll("[data-app]").forEach((b) => b.addEventListener("click", () => {
+    const [id, app] = b.dataset.app.split(":");
+    toggleApp(id, app);
+  }));
+  paintNewApps();
+}
+
+function paintNewApps() {
+  const wrap = document.getElementById("u-new-apps");
+  wrap.innerHTML =
+    `<button type="button" class="uchip${newAdmin ? " on" : ""}" data-newadmin="1">admin</button>` +
+    FLEET.map((a) =>
+      `<button type="button" class="uchip${newApps.has(a) ? " on" : ""}" data-newapp="${a}">${a}</button>`).join("");
+  wrap.querySelector("[data-newadmin]").addEventListener("click", () => { newAdmin = !newAdmin; paintNewApps(); });
+  wrap.querySelectorAll("[data-newapp]").forEach((b) => b.addEventListener("click", () => {
+    newApps.has(b.dataset.newapp) ? newApps.delete(b.dataset.newapp) : newApps.add(b.dataset.newapp);
+    paintNewApps();
+  }));
+}
+
+async function patchUser(id, body) {
+  uMsg("");
+  try {
+    const r = await fetch("/api/users/" + id, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    await loadUsers();
+  } catch (e) { uMsg(e.message); }
+}
+
+function toggleApp(id, app) {
+  const u = USERS.find((x) => x.id === id);
+  if (!u) return;
+  const apps = new Set(u.apps || []);
+  apps.has(app) ? apps.delete(app) : apps.add(app);
+  patchUser(id, { apps: [...apps] });
+}
+
+async function createUser() {
+  const username = document.getElementById("u-name").value.trim();
+  const password = document.getElementById("u-pass").value;
+  if (!username || !password) { uMsg("Username and password required"); return; }
+  uMsg("");
+  try {
+    const r = await fetch("/api/users", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password, is_admin: newAdmin, apps: [...newApps] }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    document.getElementById("u-name").value = "";
+    document.getElementById("u-pass").value = "";
+    newApps = new Set(["weave"]); newAdmin = false;
+    await loadUsers();
+    uMsg("Created " + username);
+  } catch (e) { uMsg(e.message); }
+}
+
+async function deleteUser(id, name) {
+  if (!confirm("Delete user " + name + "? This removes their fleet account.")) return;
+  uMsg("");
+  try {
+    const r = await fetch("/api/users/" + id, { method: "DELETE" });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    await loadUsers();
+  } catch (e) { uMsg(e.message); }
+}
+
+document.getElementById("gear-btn").addEventListener("click", openSettings);
+document.getElementById("s-close").addEventListener("click", closeSettings);
+document.getElementById("settings").addEventListener("click", (e) => {
+  if (e.target.id === "settings") closeSettings();
+});
+document.getElementById("s-glass").addEventListener("input", (e) => setSetting("glass", e.target.value / 100));
+document.getElementById("s-radius").addEventListener("input", (e) => setSetting("radius", +e.target.value));
+document.getElementById("s-night").addEventListener("click", () => setSetting("night_mode", !PSET.night_mode));
+document.getElementById("u-create").addEventListener("click", createUser);
+loadSettings();

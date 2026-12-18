@@ -84,6 +84,12 @@ identity/SSO scope, network model).
   persists, flip wireless debugging once after reboot/toggle.
   Wireless debugging toggle itself requires Wi-Fi (Android rule);
   connection then works over Tailscale/mobile data.
+- Naming (Riley, Dec 18 2026): **Platform** = server-metrics web app
+  (dashboard/, dashboard.rileyboughner.dev:8099) with gear settings
+  sheet (accent/glass/radius/night/auto-return) + user management
+  (admin flag, per-app access); **Dashboard** = S22 desk screen
+  (containers/desk-dashboard:8104), gear sheet mirrors the same
+  shared settings.json + Weave user store.
 - Desk dashboard UI: seamless cards (no background panel), glass
   transparent controls like Now Playing, no top-left labels, cleaner
   clock (day/date/time/forecast/next event, no highs/lows/wind),

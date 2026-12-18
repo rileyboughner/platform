@@ -1,8 +1,9 @@
-# Platform (desk-dashboard)
+# Dashboard (desk-dashboard)
 
-Renamed **Platform** 2026-12-18 (Riley): settings + dashboard combined.
-Service/container/URL names stay `desk-dashboard` / :8104 so nothing
-breaks; branding (page title, settings sheet) is Platform.
+**Dashboard** is the S22 desk screen (Riley, 2026-12-18); **Platform**
+is the server-metrics web app (`dashboard/`,
+dashboard.rileyboughner.dev) where fleet settings and users are
+managed. The gear sheet here edits the same shared settings/users.
 
 Echo Show-style desk dashboard for Riley's Galaxy S22 Ultra kiosk
 (Fully Kiosk / WallPanel, landscape). Seamless glass over the dynamic dotfiles theme (shared tokens: 16px cards / 12px buttons / 999px pills, system font, #1ed760 accent, rgba(255,255,255,.06) glass / .08 border),
@@ -74,9 +75,9 @@ Run: `docker compose up -d` in this folder (needs `.env` with `HA_TOKEN=`).
   lookup, leaving transcode session start as the transition cost.
   Movies and finales show Finished.
 
-## Platform settings (universal fleet settings)
+## Settings (universal fleet settings)
 
-Gear button (top right) opens the Platform settings sheet: accent color
+Gear button (top right) opens the settings sheet (same sheet as Platform): accent color
 (presets + custom picker), glass intensity, corner radius, night mode,
 idle return-to-clock. Changes apply live as CSS tokens and persist
 server-side in `settings/settings.json` (rw bind mount, gitignored;
@@ -92,7 +93,7 @@ defaults are the shared design tokens).
   their public https pages cannot fetch this tailnet http origin from
   the browser (mixed content). Wiring each app's server to poll
   `http://100.124.77.118:8104/api/settings` is the follow-up; until then
-  Platform itself is the live consumer.
+  Platform and Dashboard are the live consumers.
 
 ## User management
 
@@ -102,10 +103,10 @@ identity store (`user_app_access` table, migration 0025); admins
 implicitly have every app, non-admins need a grant. Enforcement:
 Weave login + session extractor, Reel login + session (live lookup),
 Practice/Beast login via Weave `POST /api/auth/verify` (no session
-minted). Platform proxies user CRUD to Weave `/api/internal/users`
+minted). Dashboard/Platform proxy user CRUD to Weave `/api/internal/users`
 with `PLATFORM_INTERNAL_SECRET` (both .env files, server-side only).
-Platform itself remains tailnet-trusted on the kiosk (no login); its
-access flag is the grant record for when it gets one. Existing
+Dashboard itself remains tailnet-trusted on the kiosk (no login); the
+platform access flag gates the Platform web app account. Existing
 Practice cookies (30d) and Beast public reads are unchanged; Beast
 writes now use Weave username+password, shared password retired.
 Backfill Dec 18 2026: admins all apps, kaleb weave+reel.

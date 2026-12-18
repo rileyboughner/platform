@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dashboard</title>
+  <title>Platform</title>
   <link rel="stylesheet" href="/static/theme-variables.css?v=2">
-  <link rel="stylesheet" href="/static/style.css?v=10">
+  <link rel="stylesheet" href="/static/style.css?v=11">
 </head>
 <body>
   <header class="page-header">
-    <h1>Dashboard</h1>
+    <h1>Platform</h1>
     <div class="header-right">
       <span id="last-updated" class="muted"></span>
+      <button id="gear-btn" type="button" class="gear-btn" aria-label="Platform settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
       <button id="logout-btn" type="button" class="logout-btn">Log out</button>
     </div>
   </header>
@@ -33,6 +34,23 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=10"></script>
+
+  <div id="settings"><div class="sheet">
+    <h1>Platform</h1>
+    <p class="sub">Universal settings for your fleet of apps. Changes save on the server and apply here and on the Dashboard right away; other apps read them from Platform.</p>
+    <div class="srow"><span>Accent color<span class="hint">Buttons, toggles, progress, active states</span></span><span class="swatches" id="s-swatches"></span></div>
+    <div class="srow"><span>Glass<span class="hint">How frosted the panels are</span></span><input type="range" id="s-glass" min="0" max="16" step="1"></div>
+    <div class="srow"><span>Corner radius<span class="hint">Cards and buttons</span></span><input type="range" id="s-radius" min="0" max="28" step="2"></div>
+    <div class="srow"><span>Night mode<span class="hint">Dashboard dim red 8 PM to 5 AM</span></span><button class="switch" id="s-night" type="button" aria-label="Toggle night mode"><i></i></button></div>
+    <div class="srow"><span>Return to clock<span class="hint">Dashboard idle time before it goes home</span></span><span class="seg" id="s-return"></span></div>
+    <div class="srow"><span>Users<span class="hint">One account for the fleet. Admins get every app; toggles grant non-admins per app.</span></span></div>
+    <div id="u-list"><p class="sub">Loading users…</p></div>
+    <div class="uform"><input id="u-name" placeholder="Username" autocomplete="off"><input id="u-pass" type="password" placeholder="Password" autocomplete="new-password"><button id="u-create" type="button">Create user</button></div>
+    <div class="uchips" id="u-new-apps"></div>
+    <div id="u-msg"></div>
+    <button id="s-close" type="button">Done</button>
+  </div></div>
+
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>
