@@ -1101,9 +1101,10 @@ def get_theme():
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="color-scheme" content="dark">
 <title>Desk Dashboard</title>
 <style>
-:root{--bg:#070b14;--card:rgba(20,30,52,.72);--line:rgba(148,184,255,.18);--ink:#f5f8fc;--mut:#93a1b8;--cyan:#38bdf8;--violet:#a78bfa;--teal:#2dd4bf;--amber:#fbbf24;--red:#f87171}
+:root{color-scheme:dark;--bg:#070b14;--card:rgba(20,30,52,.72);--line:rgba(148,184,255,.18);--ink:#f5f8fc;--mut:#93a1b8;--cyan:#38bdf8;--violet:#a78bfa;--teal:#2dd4bf;--amber:#fbbf24;--red:#f87171}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%}
 body{margin:0;background:radial-gradient(1100px 600px at 12% 0%,color-mix(in srgb,var(--cyan) 16%,transparent),transparent 60%),radial-gradient(900px 600px at 92% 100%,color-mix(in srgb,var(--violet) 14%,transparent),transparent 60%),var(--bg);color:var(--ink);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
