@@ -54,8 +54,8 @@ android {
         applicationId = "dev.rileyboughner.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 26
-        versionName = "0.25.0"
+        versionCode = 27
+        versionName = "0.25.1"
 
         // Compiled-in Settings defaults for Riley's own API keys, so he
         // doesn't have to type them into the Settings screen by hand. The

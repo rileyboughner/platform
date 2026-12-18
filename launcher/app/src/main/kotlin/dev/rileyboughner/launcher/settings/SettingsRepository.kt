@@ -1,6 +1,8 @@
 package dev.rileyboughner.launcher.settings
 
 import android.content.Context
+import android.content.SharedPreferences
+import java.security.KeyStore
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import dev.rileyboughner.launcher.BuildConfig
@@ -26,17 +28,39 @@ data class MainPageFavorite(val packageName: String, val label: String)
  */
 class SettingsRepository(context: Context) {
 
-    private val prefs = run {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            PREFS_FILE_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+    private val prefs: SharedPreferences = createPrefs(context)
+
+    // Encrypted prefs restored from a previous install (different UID /
+    // signing key) cannot be decrypted: the Keystore master key that
+    // wrapped them is gone, so create() throws AEADBadTagException and
+    // used to crash MainActivity on every launch (2026-12-18, v0.25.0
+    // reinstall). Recover by wiping the undecryptable file + master key
+    // and recreating empty prefs; settings fall back to defaults instead
+    // of a frozen launcher.
+    private fun createPrefs(context: Context): SharedPreferences {
+        fun create(): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                PREFS_FILE_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+        }
+        return try {
+            create()
+        } catch (e: Exception) {
+            runCatching { context.deleteSharedPreferences(PREFS_FILE_NAME) }
+            runCatching {
+                val ks = KeyStore.getInstance("AndroidKeyStore")
+                ks.load(null)
+                ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            }
+            create()
+        }
     }
 
     fun getTodoistToken(): String? =
