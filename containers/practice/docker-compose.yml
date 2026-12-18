@@ -15,12 +15,15 @@ services:
     environment:
       - PRACTICE_DATA=/data
       - PRACTICE_PORT=8102
+      - PRACTICE_PLATFORM_SETTINGS=/app/platform-settings/settings.json
       - PRACTICE_WEAVE_URL=http://docker-weave-server-1:4533
     ports:
       - "127.0.0.1:8102:8102"
     volumes:
       - /mnt/tank/files/projects/practice/app.py:/app/app.py:ro
       - /mnt/tank/services/practice:/data
+      # Platform universal fleet settings (accent/glass/radius), read-only.
+      - /home/admin/.platform/containers/desk-dashboard/settings:/app/platform-settings:ro
     networks:
       - proxy_net
       - docker_default

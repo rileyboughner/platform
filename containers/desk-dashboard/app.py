@@ -26,6 +26,7 @@ import json
 import os
 import re
 import socket
+import struct
 import sqlite3
 import ssl
 import threading
@@ -33,6 +34,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1250,6 +1252,69 @@ def settings_payload():
     }}
 
 
+def favicon_bytes():
+    """SVG favicon tinted with the universal accent."""
+    accent = get_settings()["accent"]
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+            f'<rect width="64" height="64" rx="14" fill="#0b0b0c"/>'
+            f'<circle cx="32" cy="32" r="16" fill="none" stroke="{accent}" stroke-width="6"/>'
+            f'<circle cx="32" cy="32" r="5" fill="{accent}"/></svg>').encode()
+
+
+def manifest_bytes():
+    accent = get_settings()["accent"]
+    v = "?v=" + accent[1:]
+    return json.dumps({
+        "name": "Dashboard", "short_name": "Dashboard",
+        "start_url": "/", "scope": "/", "display": "standalone",
+        "theme_color": "#0b0b0c", "background_color": "#0b0b0c",
+        "icons": [
+            {"src": "/icons/icon-192.png" + v, "sizes": "192x192",
+             "type": "image/png", "purpose": "any"},
+            {"src": "/icons/icon-512.png" + v, "sizes": "512x512",
+             "type": "image/png", "purpose": "any"},
+        ],
+    }).encode()
+
+
+_icon_cache = {}
+
+
+def icon_png(size):
+    """PNG app icon (accent ring + hub on dark), cached per accent."""
+    accent = get_settings()["accent"]
+    key = (accent, size)
+    hit = _icon_cache.get(key)
+    if hit is not None:
+        return hit
+    rgb = tuple(int(accent[i:i + 2], 16) for i in (1, 3, 5))
+    bg = (0x0B, 0x0B, 0x0C)
+    c = size / 2
+    ring_r, ring_w, hub_r = 0.25 * size, 0.047 * size, 0.039 * size
+    rows = []
+    for y in range(size):
+        row = bytearray()
+        for x in range(size):
+            d = ((x + 0.5 - c) ** 2 + (y + 0.5 - c) ** 2) ** 0.5
+            cov = max(min(0.5 - (abs(d - ring_r) - ring_w), 1.0), 0.0)
+            cov = max(cov, max(min(0.5 - (d - hub_r), 1.0), 0.0))
+            row += bytes(int(round(bg[k] + (rgb[k] - bg[k]) * cov))
+                         for k in range(3)) + b"\xff"
+        rows.append(b"\x00" + bytes(row))
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"".join(rows), 9))
+           + chunk(b"IEND", b""))
+    _icon_cache.clear()
+    _icon_cache[key] = png
+    return png
+
+
 # --------------------------------------------------------- user management
 # Weave is the identity store for the fleet. Platform/Dashboard manage users via
 # Weave's internal API (x-internal-secret, server-side only): create,
@@ -1287,6 +1352,10 @@ PAGE = r"""<!doctype html>
 <meta name="color-scheme" content="dark">
 <title>Dashboard</title>
 <meta name="apple-mobile-web-app-title" content="Dashboard">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<link rel="icon" href="/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
 <style>
 /* Shared design tokens: seamless glass over the dynamic dotfiles theme
    (JS sets --bg/--ink/--mut/--cyan/--violet/--teal/--red live from the
@@ -1907,6 +1976,10 @@ r.setProperty('--glass',`rgba(255,255,255,${PSET.glass})`);
 r.setProperty('--glass-border',`rgba(255,255,255,${(PSET.glass+.02).toFixed(3)})`);
 r.setProperty('--radius-card',PSET.radius+'px');
 r.setProperty('--radius-btn',Math.max(0,PSET.radius-4)+'px');
+if(PSET.accent!==applySettings._accent){applySettings._accent=PSET.accent;const v='?v='+PSET.accent.slice(1);
+const f=document.querySelector('link[rel="icon"][type="image/svg+xml"]');if(f)f.href='/favicon.ico'+v;
+const m=document.querySelector('link[rel="manifest"]');if(m)m.href='/manifest.webmanifest'+v;
+const p=document.querySelector('link[rel="icon"][type="image/png"]');if(p)p.href='/icons/icon-192.png'+v;}
 tick();paintSettings();}
 function paintSettings(){const sw=document.getElementById('s-swatches');if(!sw)return;
 sw.innerHTML=ACCENTS.map(c=>`<button class="swatch${c===PSET.accent?' sel':''}" style="background:${c}" onclick="setSetting('accent','${c}')" aria-label="Accent ${c}"></button>`).join('')
@@ -2074,6 +2147,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(json.dumps(
                 get_next_episode((qs.get("id") or [""])[0])),
                 "application/json")
+        if self.path.split("?")[0] == "/favicon.ico":
+            return self._send(favicon_bytes(), "image/svg+xml",
+                              headers={"Cache-Control": "no-cache"})
+        if self.path.split("?")[0] == "/manifest.webmanifest":
+            return self._send(manifest_bytes(), "application/manifest+json",
+                              headers={"Cache-Control": "no-cache"})
+        if self.path.split("?")[0] in ("/icons/icon-192.png", "/icons/icon-512.png"):
+            size = 512 if "512" in self.path else 192
+            return self._send(icon_png(size), "image/png",
+                              headers={"Cache-Control": "no-cache"})
         if self.path == "/vendor/hls.min.js":
             try:
                 with open(HLS_JS, "rb") as f:
