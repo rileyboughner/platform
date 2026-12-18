@@ -1,7 +1,7 @@
 # desk-dashboard
 
 Echo Show-style desk dashboard for Riley's Galaxy S22 Ultra kiosk
-(Fully Kiosk / WallPanel, landscape). Ink-navy/cyan/violet prototype design,
+(Fully Kiosk / WallPanel, landscape). Seamless glass over the dynamic dotfiles theme (shared tokens: 16px cards / 12px buttons / 999px pills, system font, #1ed760 accent, rgba(255,255,255,.06) glass / .08 border),
 pixel-shift every minute, dim red night mode 20:00–05:00 (AMOLED burn-in).
 
 - URL: `http://100.124.77.118:8104/` — **tailnet only**. The port binding is
