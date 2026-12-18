@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform
+  namespace: fleet
+  labels: {app: platform}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: platform}}
+  template:
+    metadata: {labels: {app: platform}}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: platform
+          image: docker.io/library/dashboard:20261218
+          imagePullPolicy: Never
+          command: ["python", "server.py"]
+          workingDir: /app
+          envFrom:
+            - secretRef: {name: platform-env}
+          env:
+            - {name: BIND, value: "127.0.0.1"}
+            - {name: HA_URL, value: "http://127.0.0.1:8123"}
+            - {name: SEERR_URL, value: "http://127.0.0.1:5055"}
+            - {name: WEAVE_URL, value: "http://127.0.0.1:4545"}
+            - {name: KUBECONFIG, value: /kube/k3s.yaml}
+            - {name: K8S_API_SERVER, value: "https://192.168.1.2:6443"}
+          ports: [{containerPort: 8099}]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          readinessProbe:
+            exec: {command: ["python3", "-c", "import urllib.request,urllib.error\ntry: urllib.request.urlopen('http://127.0.0.1:8099/',timeout=4)\nexcept urllib.error.HTTPError: pass"]}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec: {command: ["python3", "-c", "import urllib.request,urllib.error\ntry: urllib.request.urlopen('http://127.0.0.1:8099/',timeout=4)\nexcept urllib.error.HTTPError: pass"]}
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - {name: server-py, mountPath: /app/server.py, readOnly: true}
+            - {name: settings, mountPath: /app/settings}
+            - {name: docker-sock, mountPath: /var/run/docker.sock, readOnly: true}
+            - {name: kubeconfig, mountPath: /kube/k3s.yaml, readOnly: true}
+            - {name: tank, mountPath: /mnt/tank, readOnly: true}
+            - {name: k3s-storage, mountPath: /var/lib/rancher/k3s/storage, readOnly: true}
+            - {name: uptime, mountPath: /host/proc-uptime, readOnly: true}
+            - {name: seerr-settings, mountPath: /mnt/tank/services/jellyseer/settings.json, readOnly: true}
+            - {name: cloudflared-config, mountPath: /mnt/tank/services/cloudflared/config.yml, readOnly: true}
+      volumes:
+        - name: server-py
+          hostPath: {path: /home/admin/.platform/dashboard/server.py, type: File}
+        - name: settings
+          hostPath: {path: /home/admin/.platform/containers/desk-dashboard/settings, type: Directory}
+        - name: docker-sock
+          hostPath: {path: /var/run/docker.sock, type: Socket}
+        - name: kubeconfig
+          hostPath: {path: /etc/rancher/k3s/k3s.yaml, type: File}
+        - name: tank
+          hostPath: {path: /mnt/tank, type: Directory}
+        - name: k3s-storage
+          hostPath: {path: /var/lib/rancher/k3s/storage, type: Directory}
+        - name: uptime
+          hostPath: {path: /proc/uptime, type: File}
+        - name: seerr-settings
+          hostPath: {path: /mnt/tank/services/jellyseer/settings.json, type: File}
+        - name: cloudflared-config
+          hostPath: {path: /mnt/tank/services/cloudflared/config.yml, type: File}

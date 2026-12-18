@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reel-nginx
+  namespace: fleet
+data:
+  default.conf: |
+    server {
+        listen 127.0.0.1:5174;
+        server_name _;
+        root /usr/share/nginx/html;
+        gzip on;
+        gzip_types text/css application/javascript application/json image/svg+xml;
+        gzip_min_length 512;
+        location /assets/ {
+            add_header Cache-Control "public, max-age=31536000, immutable";
+        }
+        location = /manifest.webmanifest {
+            types { }
+            default_type application/manifest+json;
+            add_header Cache-Control "no-cache";
+        }
+        location = /sw.js {
+            add_header Cache-Control "no-cache";
+        }
+        location = /index.html {
+            add_header Cache-Control "no-cache";
+        }
+        location /api {
+            proxy_pass http://127.0.0.1:4546;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_read_timeout 1d;
+        }
+        location / {
+            try_files $uri /index.html;
+        }
+    }
+---

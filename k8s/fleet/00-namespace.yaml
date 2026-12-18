@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fleet
+  labels:
+    app.kubernetes.io/part-of: riley-fleet
+---
+# Fleet apps run hostNetwork on this single-node k3s: they must reach
+# remaining Docker services bound to 127.0.0.1 (Seerr, ntfy, Nextcloud)
+# and keep the exact localhost ports cloudflared routes to. Each app
+# binds loopback only (BIND env / nginx listen 127.0.0.1), except
+# Dashboard (S22) which binds the tailnet IP, as Docker did.
+# Data stays on tank/hostPath binds (same paths as compose), so
+# rollback is: scale deployment to 0, docker compose up -d.

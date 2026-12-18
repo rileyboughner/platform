@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: beast
+  namespace: fleet
+  labels: {app: beast}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: beast}}
+  template:
+    metadata: {labels: {app: beast}}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: beast
+          image: docker.io/library/beast:20261218-k8s
+          imagePullPolicy: Never
+          env:
+            - {name: BIND, value: "127.0.0.1"}
+            - {name: PORT, value: "4700"}
+            - {name: TZ, value: America/New_York}
+            - {name: BEAST_WEAVE_URL, value: "http://127.0.0.1:4545"}
+            - {name: PLATFORM_SETTINGS_PATH, value: /app/platform-settings/settings.json}
+          ports: [{containerPort: 4700}]
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          readinessProbe:
+            exec: {command: ["wget", "-qO-", "http://127.0.0.1:4700/"]}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec: {command: ["wget", "-qO-", "http://127.0.0.1:4700/"]}
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - {name: data, mountPath: /app/data}
+            - {name: settings, mountPath: /app/platform-settings, readOnly: true}
+      volumes:
+        - name: data
+          hostPath: {path: /mnt/tank/services/beast, type: Directory}
+        - name: settings
+          hostPath: {path: /home/admin/.platform/containers/desk-dashboard/settings, type: Directory}

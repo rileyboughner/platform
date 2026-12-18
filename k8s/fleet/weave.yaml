@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: weave-server
+  namespace: fleet
+  labels: {app: weave-server}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: weave-server}}
+  template:
+    metadata: {labels: {app: weave-server}}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: weave-server
+          image: docker.io/library/weave-server:20261218-k8s
+          imagePullPolicy: Never
+          envFrom:
+            - secretRef: {name: weave-env}
+          env:
+            - {name: BIND, value: "127.0.0.1"}
+            - {name: PORT, value: "4545"}
+            - {name: WEAVE_LIBRARY_PATH, value: /music}
+            - {name: NTFY_BASE_URL, value: "http://127.0.0.1:8083"}
+            - {name: NTFY_TOPIC, value: server-alerts}
+          ports: [{containerPort: 4545}]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          readinessProbe:
+            exec: {command: ["python3", "-c", "import urllib.request,urllib.error\ntry: urllib.request.urlopen('http://127.0.0.1:4545/',timeout=4)\nexcept urllib.error.HTTPError: pass"]}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec: {command: ["python3", "-c", "import urllib.request,urllib.error\ntry: urllib.request.urlopen('http://127.0.0.1:4545/',timeout=4)\nexcept urllib.error.HTTPError: pass"]}
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: music, mountPath: /music, readOnly: true}
+            - {name: audiobooks, mountPath: /audiobooks, readOnly: true}
+            - {name: podcasts, mountPath: /podcasts}
+            - {name: abs-config, mountPath: /abs-config, readOnly: true}
+            - {name: abs-metadata, mountPath: /abs-metadata, readOnly: true}
+            - {name: settings, mountPath: /platform-settings, readOnly: true}
+      volumes:
+        - name: config
+          hostPath: {path: /mnt/tank/services/weave, type: Directory}
+        - name: music
+          hostPath: {path: /mnt/tank/media/music, type: Directory}
+        - name: audiobooks
+          hostPath: {path: /mnt/tank/media/audiobooks, type: Directory}
+        - name: podcasts
+          hostPath: {path: /mnt/tank/media/podcasts, type: Directory}
+        - name: abs-config
+          hostPath: {path: /mnt/tank/services/audiobookshelf/config, type: Directory}
+        - name: abs-metadata
+          hostPath: {path: /mnt/tank/services/audiobookshelf/metadata, type: Directory}
+        - name: settings
+          hostPath: {path: /home/admin/.platform/containers/desk-dashboard/settings, type: Directory}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: weave-web
+  namespace: fleet
+  labels: {app: weave-web}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: weave-web}}
+  template:
+    metadata: {labels: {app: weave-web}}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: weave-web
+          image: docker.io/library/weave-web:20261217
+          imagePullPolicy: Never
+          ports: [{containerPort: 5173}]
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          readinessProbe:
+            exec: {command: ["wget", "-qO-", "http://127.0.0.1:5173/"]}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec: {command: ["wget", "-qO-", "http://127.0.0.1:5173/"]}
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - {name: nginx, mountPath: /etc/nginx/conf.d/default.conf, subPath: default.conf, readOnly: true}
+      volumes:
+        - name: nginx
+          configMap: {name: weave-nginx}

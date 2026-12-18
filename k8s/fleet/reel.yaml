@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reel-server
+  namespace: fleet
+  labels: {app: reel-server}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: reel-server}}
+  template:
+    metadata: {labels: {app: reel-server}}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: reel-server
+          image: docker.io/library/reel-server:20261218-k8s
+          imagePullPolicy: Never
+          envFrom:
+            - secretRef: {name: reel-env}
+          env:
+            - {name: BIND, value: "127.0.0.1"}
+            - {name: PORT, value: "4546"}
+            - {name: RUST_LOG, value: info}
+            - {name: REEL_INTERNAL_USER, value: admin}
+            - {name: SEERR_BASE_URL, value: "http://127.0.0.1:5055"}
+            - {name: NTFY_BASE_URL, value: "http://127.0.0.1:8083"}
+            - {name: NTFY_TOPIC, value: server-alerts}
+            - {name: PLATFORM_SETTINGS_PATH, value: /platform-settings/settings.json}
+            - {name: REEL_MOVIES_PATH, value: /media/movies}
+            - {name: REEL_SHOWS_PATH, value: /media/shows}
+            - {name: REEL_DB_PATH, value: /config/reel.db}
+            - {name: REEL_CACHE_PATH, value: /config/cache}
+            - {name: WEAVE_DB_PATH, value: /weave-config/weave.db}
+            - {name: EPG_PATH, value: /epg/guide.xml}
+          ports: [{containerPort: 4546}]
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 4Gi}
+          readinessProbe:
+            exec: {command: ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4546"]}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec: {command: ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4546"]}
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: movies, mountPath: /media/movies, readOnly: true}
+            - {name: shows, mountPath: /media/shows, readOnly: true}
+            - {name: epg, mountPath: /epg, readOnly: true}
+            - {name: weave-config, mountPath: /weave-config, readOnly: true}
+            - {name: settings, mountPath: /platform-settings, readOnly: true}
+      volumes:
+        - name: config
+          hostPath: {path: /mnt/tank/services/reel, type: Directory}
+        - name: movies
+          hostPath: {path: /mnt/tank/media/movies, type: Directory}
+        - name: shows
+          hostPath: {path: /mnt/tank/media/shows, type: Directory}
+        - name: epg
+          hostPath: {path: /mnt/tank/services/epg, type: Directory}
+        - name: weave-config
+          hostPath: {path: /mnt/tank/services/weave, type: Directory}
+        - name: settings
+          hostPath: {path: /home/admin/.platform/containers/desk-dashboard/settings, type: Directory}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reel-web
+  namespace: fleet
+  labels: {app: reel-web}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: reel-web}}
+  template:
+    metadata: {labels: {app: reel-web}}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: reel-web
+          image: docker.io/library/reel-web:20261218
+          imagePullPolicy: Never
+          ports: [{containerPort: 5174}]
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          readinessProbe:
+            exec: {command: ["wget", "-qO-", "http://127.0.0.1:5174/"]}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec: {command: ["wget", "-qO-", "http://127.0.0.1:5174/"]}
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - {name: nginx, mountPath: /etc/nginx/conf.d/default.conf, subPath: default.conf, readOnly: true}
+      volumes:
+        - name: nginx
+          configMap: {name: reel-nginx}

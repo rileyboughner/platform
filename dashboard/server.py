@@ -103,7 +103,7 @@ GROUPS = {
     "Media": [
         "jellyfin", "sonarr", "radarr", "lidarr", "prowlarr", "readarr",
         "audiobookshelf", "movie-wheel", "seerr", "epg",
-        "reel-reel-server-1", "reel-reel-web-1",
+        "reel-reel-server-1", "reel-reel-web-1", "reel-server", "reel-web",
     ],
     "Downloads": ["qbittorrent", "gluetun"],
     "Photos": [
@@ -114,6 +114,7 @@ GROUPS = {
     "Apps": [
         "beast", "class", "dashboard", "desk-dashboard", "goals", "gitea", "minecraft", "mc-ondemand", "practice",
         "docker-weave-web-1", "docker-weave-server-1", "homer",
+        "weave-web", "weave-server", "platform", "dashboard", "beast", "practice",
     ],
     "Network & Auth": [
         "cloudflared", "authentik-server", "authentik-worker",
@@ -404,6 +405,16 @@ def _docker_container_stats(name, timeout=5):
     }
 
 
+# Fleet apps migrated to k3s 2026-12-18 (k8s/fleet/): their stopped
+# Docker containers are rollback only -- hide them so the Services list
+# shows the k8s pods, and start/stop cannot resurrect a port conflict.
+MIGRATED_TO_K8S = {
+    "beast", "dashboard", "desk-dashboard", "practice",
+    "docker-weave-server-1", "docker-weave-web-1",
+    "reel-reel-server-1", "reel-reel-web-1",
+}
+
+
 def get_docker():
     """Containers via the Docker socket, enriched with Docker stats API
     CPU/RAM and a public URL when a published port has a cloudflared hostname."""
@@ -413,6 +424,8 @@ def get_docker():
         raw = _docker_socket_json("/containers/json?all=1")
         for c in raw:
             name = (c.get("Names") or ["?"])[0].lstrip("/")
+            if name in MIGRATED_TO_K8S:
+                continue
             public_ports = sorted({
                 p.get("PublicPort")
                 for p in c.get("Ports") or []
@@ -1281,7 +1294,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     threading.Thread(target=_storage_loop, daemon=True).start()
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = ThreadingHTTPServer((os.environ.get("BIND", "0.0.0.0"), PORT), Handler)
     server.serve_forever()
 
 
