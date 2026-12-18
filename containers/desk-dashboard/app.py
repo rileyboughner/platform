@@ -1175,20 +1175,27 @@ body{margin:0;background:radial-gradient(1100px 600px at 12% 0%,color-mix(in srg
 #deck{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 #deck::-webkit-scrollbar{display:none}
 .slide{flex:0 0 100vw;width:100vw;height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:2vh 4vw 6vh;display:flex;flex-direction:column;justify-content:center}
-.kicker{font-size:clamp(14px,1.6vw,20px);letter-spacing:.22em;text-transform:uppercase;font-weight:700;margin-bottom:1.2vh}
-.cyan .kicker{color:var(--cyan)}.violet .kicker{color:var(--violet)}.teal .kicker{color:var(--teal)}.amber .kicker{color:var(--amber)}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:32px;padding:2.5vh 2.5vw;flex:1;display:flex;flex-direction:column;justify-content:center;backdrop-filter:blur(14px);max-height:100%;overflow:hidden}
-#clock{font-size:clamp(110px,17vw,240px);font-weight:800;letter-spacing:-.04em;line-height:.92}
-#date{color:var(--mut);font-size:clamp(22px,2.6vw,36px);margin-top:1.2vh}
-.home-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:4vw;align-items:center}
+.slide::before{content:"";position:absolute;inset:-12% -6%;z-index:-1;background:radial-gradient(52% 68% at 18% 22%,color-mix(in srgb,var(--cyan) 26%,transparent),transparent 70%),radial-gradient(48% 62% at 86% 82%,color-mix(in srgb,var(--violet) 22%,transparent),transparent 70%),radial-gradient(36% 48% at 72% 12%,color-mix(in srgb,var(--teal) 14%,transparent),transparent 70%);filter:blur(46px) saturate(1.35) brightness(.75)}
+.panel{background:color-mix(in srgb,var(--ink) 6%,transparent);border:1px solid color-mix(in srgb,var(--ink) 13%,transparent);border-radius:32px;padding:2.5vh 2.5vw;flex:1;display:flex;flex-direction:column;justify-content:center;backdrop-filter:blur(28px) saturate(1.45);-webkit-backdrop-filter:blur(28px) saturate(1.45);box-shadow:0 30px 80px rgba(0,0,0,.38);max-height:100%;overflow:hidden}
+.home-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:0}
+#date{color:color-mix(in srgb,var(--ink) 62%,transparent);font-size:clamp(17px,2vw,26px);font-weight:650;letter-spacing:.24em;text-transform:uppercase}
+.clock-line{display:flex;align-items:baseline;justify-content:center;gap:1.6vw;margin:.5vh 0 3.2vh}
+#clock{font-size:clamp(130px,36vh,300px);font-weight:250;letter-spacing:-.045em;line-height:.95;font-variant-numeric:tabular-nums;text-shadow:0 24px 70px rgba(0,0,0,.45)}
+#ampm{color:color-mix(in srgb,var(--ink) 58%,transparent);font-size:clamp(20px,2.6vw,36px);font-weight:700;letter-spacing:.18em}
+.wx{display:flex;align-items:center;justify-content:center;gap:1.9vw;flex-wrap:nowrap;background:color-mix(in srgb,var(--ink) 6%,transparent);border:1px solid color-mix(in srgb,var(--ink) 12%,transparent);border-radius:999px;padding:1.6vh 3vw;backdrop-filter:blur(24px) saturate(1.45);-webkit-backdrop-filter:blur(24px) saturate(1.45);box-shadow:0 24px 60px rgba(0,0,0,.32);max-width:94%}
+.wx-temp{font-size:clamp(38px,5.4vh,64px);font-weight:700;letter-spacing:-.03em;line-height:1}
+.wx-main{text-align:left}
+.wx-cond{white-space:nowrap;font-size:clamp(17px,2vw,27px);font-weight:700;line-height:1.15}
+.wx-sub{white-space:nowrap;color:color-mix(in srgb,var(--ink) 62%,transparent);font-size:clamp(14px,1.55vw,21px);line-height:1.3}
+.wx-sep{width:1px;align-self:stretch;background:color-mix(in srgb,var(--ink) 16%,transparent)}
 .big{font-size:clamp(56px,7vw,104px);font-weight:780;letter-spacing:-.03em;line-height:1}
-.mut{color:var(--mut);line-height:1.5;font-size:clamp(17px,1.9vw,26px)}
+.mut{color:color-mix(in srgb,var(--ink) 64%,transparent);line-height:1.5;font-size:clamp(17px,1.9vw,26px)}
 .row{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:1.15vh 0;border-top:1px solid rgba(148,184,255,.12);font-size:clamp(19px,2.1vw,30px)}
 .row:first-of-type{border-top:0}
 .pill{border-radius:999px;padding:7px 16px;background:rgba(45,212,191,.14);color:var(--teal);font-weight:650;white-space:nowrap;font-size:.82em}
 .pill.off{background:rgba(148,163,184,.14);color:var(--mut)}
 .pill.warn{background:rgba(251,191,36,.14);color:var(--amber)}
-button.toggle{min-height:60px;min-width:150px;border-radius:20px;border:1px solid var(--line);background:rgba(56,189,248,.10);color:var(--ink);font-size:clamp(18px,2vw,26px);font-weight:700;padding:12px 26px;cursor:pointer}
+button.toggle{min-height:60px;min-width:150px;border-radius:20px;border:1px solid color-mix(in srgb,var(--ink) 14%,transparent);background:color-mix(in srgb,var(--ink) 7%,transparent);backdrop-filter:blur(14px);color:var(--ink);font-size:clamp(18px,2vw,26px);font-weight:700;padding:12px 26px;cursor:pointer}
 button.toggle:active{transform:scale(.97)}
 button.toggle.on{background:rgba(45,212,191,.22);color:var(--teal);border-color:rgba(45,212,191,.5)}
 button.toggle:disabled{opacity:.35;cursor:default}
@@ -1223,14 +1230,14 @@ body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 .watch-poster{flex:0 0 auto;height:min(72vh,44vw);aspect-ratio:2/3;object-fit:cover;border-radius:24px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
 .watch-meta{flex:1;min-width:0}
 .watch-title{font-size:clamp(40px,4.4vw,72px);font-weight:800;letter-spacing:-.03em;line-height:1.08;margin-top:1.4vh}
-.watch-sub{color:var(--mut);font-size:clamp(20px,2.3vw,32px);margin:1vh 0 3vh}
+.watch-sub{color:color-mix(in srgb,var(--ink) 64%,transparent);font-size:clamp(20px,2.3vw,32px);margin:1vh 0 3vh}
 button.watch-here{min-height:84px;border:0;border-radius:24px;background:var(--ink);color:var(--bg);font-size:clamp(24px,2.6vw,36px);font-weight:800;padding:18px 44px;cursor:pointer;margin-top:3vh}
 button.watch-here:active{transform:scale(.97)}
 #handoff{overflow:hidden;position:fixed;top:3vh;left:50%;transform:translate(-50%,-160%);z-index:15;background:rgba(10,14,24,.94);border:1px solid var(--amber);border-radius:24px;padding:18px 26px;display:flex;gap:24px;align-items:center;transition:transform .45s ease;max-width:92vw;box-shadow:0 24px 60px rgba(0,0,0,.5)}
 #handoff.show{transform:translate(-50%,0)}
 #handoff>div{min-width:0}
 #handoff .h-title{font-size:26px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50vw}
-#handoff .h-sub{color:var(--mut);font-size:19px}
+#handoff .h-sub{color:color-mix(in srgb,var(--ink) 64%,transparent);font-size:19px}
 #handoff button{border:0;border-radius:16px;padding:14px 26px;font-size:23px;font-weight:800;cursor:pointer;white-space:nowrap}
 #handoff .h-watch{background:var(--ink);color:#0b0b0c}
 #h-timer{position:absolute;left:0;bottom:0;height:5px;width:100%;background:var(--amber);border-radius:0 0 24px 24px}
@@ -1254,10 +1261,10 @@ button.pctl.main svg{width:56px;height:56px}
 #p-bigplay.show{display:flex}
 #p-bigplay svg{width:84px;height:84px;fill:currentColor;margin-left:10px}
 #p-bigplay:active{transform:translate(-50%,-50%) scale(.94)}
-@media(max-aspect-ratio:1/1){.home-grid{grid-template-columns:1fr}#clock{font-size:22vw}}
+@media(max-aspect-ratio:1/1){#clock{font-size:24vw}}
 
 .list{display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:calc(100vh - 130px);touch-action:pan-x pan-y;overscroll-behavior-y:contain;padding-right:6px;scrollbar-width:thin;mask-image:linear-gradient(to bottom,#000 92%,transparent)}
-.item{display:flex;align-items:center;gap:26px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:20px;padding:12px 24px}
+.item{display:flex;align-items:center;gap:26px;background:color-mix(in srgb,var(--ink) 5%,transparent);border:1px solid color-mix(in srgb,var(--ink) 11%,transparent);border-radius:20px;padding:12px 24px;backdrop-filter:blur(18px) saturate(1.35);-webkit-backdrop-filter:blur(18px) saturate(1.35)}
 .datechip{flex:0 0 110px;text-align:center;border-right:1px solid var(--line);padding-right:24px}
 .datechip .dow{display:block;font-size:20px;letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);font-weight:700}
 .datechip .dnum{display:block;font-size:40px;font-weight:800;line-height:1.05}
@@ -1283,9 +1290,11 @@ button.pctl.main svg{width:56px;height:56px}
    clock, now-playing buttons over dots). */
 @media(max-height:520px){
  .slide{padding:1.2vh 3.5vw 5vh}
- .kicker{font-size:13px;margin-bottom:.6vh}
- .panel{padding:1.6vh 2.2vw;border-radius:24px}
- #clock{font-size:clamp(84px,15vw,150px)}
+  .panel{padding:1.6vh 2.2vw;border-radius:24px}
+ #clock{font-size:clamp(96px,34vh,170px)}
+ .clock-line{margin:.2vh 0 2.2vh}
+ .wx{padding:1.1vh 2.4vw;gap:2vw}
+ .wx-temp{font-size:40px}
  .big{font-size:clamp(44px,6vw,72px)}
  .row{padding:.7vh 0;font-size:clamp(16px,2vw,22px)}
  button.toggle{min-height:44px;min-width:120px;padding:8px 18px}
@@ -1330,8 +1339,8 @@ button.pctl.main svg{width:56px;height:56px}
    instead of squeezing the landscape layout. */
 @media(max-aspect-ratio:1/1){
  .slide{padding:2vh 5vw 6vh}
- .home-grid{grid-template-columns:1fr;gap:2.5vh}
- #clock{font-size:20vw}
+ #clock{font-size:24vw}
+ .wx{border-radius:28px}
  .echo-in,.watch-in{flex-direction:column;gap:2vh;text-align:center}
  .echo-art{width:min(52vw,34vh);height:min(52vw,34vh)}
  .watch-poster{height:min(38vh,70vw)}
@@ -1371,6 +1380,7 @@ document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')go(idx+1);if(e.k
 setInterval(()=>{if(!player.open&&Date.now()-lastTouch>180000&&idx!==0)go(0);},15000);
 function tick(){const n=new Date();const c=document.getElementById('clock');if(!c)return;
 c.textContent=n.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}).replace(/\s?[AP]M/i,'');
+const ap=document.getElementById('ampm');if(ap)ap.textContent=n.getHours()>=12?'PM':'AM';
 document.getElementById('date').textContent=n.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'});
 const h=n.getHours();document.body.classList.toggle('night',h>=20||h<5);}
 setInterval(tick,1000);
@@ -1378,11 +1388,8 @@ let s=0;setInterval(()=>{s=(s+1)%4;const x=[0,2,0,-2][s],y=[0,0,2,0][s];
 document.getElementById('shift').style.transform=`translate(${x}px,${y}px)`;},60000);
 const unavail=d=>`<p class="unavail">Unavailable</p><p class="mut">${esc(d.reason||'')}</p>`;
 const row=(a,b)=>`<div class="row"><span>${a}</span><span>${b}</span></div>`;
-function weather(d){if(!d.available)return unavail(d);
-return `<div class="big">${d.temp_f}°F</div><p class="mut">${esc(d.condition)} · feels ${d.feels_f}° · ${esc(d.place)}</p>`+
-row('Today',`<span class="pill">${d.hi_f}° / ${d.lo_f}°</span>`)+
-row('Tomorrow',`<span class="mut">${esc(d.tomorrow)} ${d.tomorrow_hi_f}° / ${d.tomorrow_lo_f}°</span>`)+
-row('Humidity · wind',`<span class="mut">${d.humidity}% · ${d.wind_mph} mph</span>`);}
+function weather(d){if(!d.available)return `<div class="wx"><span class="wx-sub">${esc(d.reason||'Weather unavailable')}</span></div>`;
+return `<div class="wx"><div class="wx-temp">${d.temp_f}°</div><div class="wx-main"><div class="wx-cond">${esc(d.condition)}</div><div class="wx-sub">feels ${d.feels_f}° · ${esc(d.place)}</div></div><div class="wx-sep"></div><div class="wx-main"><div class="wx-cond">${d.hi_f}° / ${d.lo_f}°</div><div class="wx-sub">today</div></div><div class="wx-sep"></div><div class="wx-main"><div class="wx-cond">${d.tomorrow_hi_f}° / ${d.tomorrow_lo_f}°</div><div class="wx-sub">tomorrow · ${esc(d.tomorrow)}</div></div><div class="wx-sep"></div><div class="wx-main"><div class="wx-cond">${d.humidity}% · ${d.wind_mph} mph</div><div class="wx-sub">humidity · wind</div></div></div>`;}
 function calendar(d){if(!d.available)return unavail(d);
 if(!d.events.length)return `<div class="empty"><div class="big">Nothing upcoming</div><p class="mut">No events in the next two weeks.</p></div>`;
 return `<div class="list">`+d.events.slice(0,12).map(e=>{const s=new Date(e.start);
@@ -1440,7 +1447,7 @@ if(!d.available)return `<div class="panel">${unavail(d)}</div>`;
 if(!d.item)return `<div class="panel"><div class="big">Nothing to continue</div><p class="mut">Start something in Reel and it will show up here.</p></div>`;
 const m=d.item,pct=m.duration_secs?Math.min(100,100*m.position_secs/m.duration_secs):0;
 const status=(m.handoff_age_secs!=null&&m.handoff_age_secs<600)?'Sent to desk':m.active?'Playing in Reel now':'Continue watching';
-let h='<div class="panel"><div class="watch-in">';
+let h=(m.poster_url?`<div class="echo-bg" style="background-image:url('${esc(m.poster_url)}')"></div>`:'')+'<div class="panel"><div class="watch-in">';
 if(m.poster_url)h+=`<img class="watch-poster" src="${esc(m.poster_url)}" alt="">`;
 h+=`<div class="watch-meta"><span class="pill ${m.active?'warn':''}">${status}</span>`;
 h+=`<div class="watch-title">${esc(m.title)}</div>`;
@@ -1450,7 +1457,7 @@ h+=`<div class="echo-times"><span>${fmtDur(m.position_secs)}</span><span>${m.dur
 h+=`<button class="watch-here" onclick="startWatch()">Watch here</button>`;
 h+='</div></div></div>';return h;}
 function renderWatch(){const sec=document.getElementById('watch-slide');if(!sec)return;
-sec.innerHTML='<div class="kicker">Watch \u00b7 Reel</div>'+watchCard(watchData);}
+sec.innerHTML=watchCard(watchData);}
 const HANDOFF_POPUP_MS=12000;
 let handoffTimer=null,handoffShownKey='';
 function showHandoff(m,why){document.getElementById('h-title').textContent=m.title+(m.subtitle?' \u00b7 '+m.subtitle:'');
@@ -1676,7 +1683,7 @@ f.style.width=(npDur?100*pos/npDur:0)+'%';p.textContent=mmss(pos);}
 function npRender(d){const sec=document.getElementById('np-slide');if(!sec||!d)return;
 const sig=d.available&&d.playing?[d.playing.title,d.playing.artist,d.playing.artwork_url,d.playing.is_playing].join('|'):(d.available?'none':'unavail');
 if(d.playing){npPos=d.playing.position_secs||0;npDur=d.playing.duration_secs||0;npPlaying=!!d.playing.is_playing;npAt=Date.now();}
-if(sig!==npSig){npSig=sig;sec.innerHTML='<div class="kicker">Now playing \u00b7 Weave</div>'+media(d);}
+if(sig!==npSig){npSig=sig;sec.innerHTML=media(d);}
 npTick();}
 let pollNPBusy=false;
 async function pollNP(){if(pollNPBusy)return;pollNPBusy=true;try{const r=await fetch('/api/now-playing',{headers:npEtag?{'If-None-Match':npEtag}:{}});
@@ -1704,7 +1711,7 @@ showToast(`<span>Could not complete: ${esc(err.message)}</span>`);}}
 async function undoTask(uid){document.getElementById('toast').classList.remove('show');
 try{await fetch('/api/tasks/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});}catch(e){}
 load();}
-const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="kicker">${kicker}</div><div class="panel">${inner}</div></section>`;
+const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="panel">${inner}</div></section>`;
 async function load(){if(player.open)return;try{const d=await (await fetch('/api/data')).json();
 const keep=idx;const tops=[...deck.querySelectorAll('.list')].map(l=>l.scrollTop);
 if(d.theme){const r=document.documentElement.style,t=d.theme;
@@ -1712,10 +1719,10 @@ r.setProperty('--bg',t.bg);r.setProperty('--ink',t.fg);r.setProperty('--mut',t.m
 r.setProperty('--cyan',t.accent);r.setProperty('--violet',t.accent);r.setProperty('--teal',t.accent);
 r.setProperty('--red',t.red);r.setProperty('--card',t.bg+'cc');r.setProperty('--line',t.muted+'66');}
 deck.innerHTML=
-`<section class="slide cyan"><div class="home-grid"><div><div id="clock">--:--</div><div id="date"></div></div><div class="panel"><div class="kicker">Weather</div>${weather(d.weather)}</div></div></section>`+
+`<section class="slide cyan"><div class="home-wrap"><div id="date"></div><div class="clock-line"><div id="clock">--:--</div><div id="ampm"></div></div>${weather(d.weather)}</div></section>`+
 slide('teal','Bedroom',home(d.home))+
-`<section class="slide cyan" id="np-slide"><div class="kicker">Now playing \u00b7 Weave</div>${media(d.weave)}</section>`+
-`<section class="slide violet" id="watch-slide"><div class="kicker">Watch \u00b7 Reel</div>${watchCard(watchData)}</section>`+
+`<section class="slide cyan" id="np-slide">${media(d.weave)}</section>`+
+`<section class="slide violet" id="watch-slide">${watchCard(watchData)}</section>`+
 slide('violet','Up next \u00b7 Nextcloud',calendar(d.calendar))+
 slide('amber','Tasks',tasks(d.tasks))+
 slide('violet','Server',server(d.server));
