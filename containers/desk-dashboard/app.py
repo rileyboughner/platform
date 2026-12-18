@@ -78,6 +78,9 @@ THEME_FILE = os.environ.get("THEME_FILE", "/app/theme/theme-state.json")
 # ./settings:/app/settings). Tailnet binding is the auth boundary,
 # same as the HA toggles.
 SETTINGS_FILE = os.environ.get("SETTINGS_FILE", "/app/settings/settings.json")
+# Platform user management proxies to Weave's internal user API; the
+# secret lives only in this container's .env + Weave's .env.
+PLATFORM_SECRET = os.environ.get("PLATFORM_INTERNAL_SECRET", "").strip()
 NC_USER = os.environ.get("NEXTCLOUD_USER", "").strip()
 NC_PASS = os.environ.get("NEXTCLOUD_APP_PASSWORD", "").strip()
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ", "America/New_York"))
@@ -1245,6 +1248,36 @@ def settings_payload():
     }}
 
 
+# --------------------------------------------------------- user management
+# Weave is the identity store for the fleet. Platform manages users via
+# Weave's internal API (x-internal-secret, server-side only): create,
+# admin flag, per-app access (weave/reel/practice/beast/platform).
+# Admins implicitly have every app; access rows gate non-admins.
+FLEET_APPS = ("weave", "reel", "practice", "beast", "platform")
+
+
+def weave_users(method, path="/api/internal/users", payload=None):
+    if not PLATFORM_SECRET:
+        return 503, {"error": "user management not configured"}
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(
+        f"{WEAVE_URL}{path}", data=data, method=method,
+        headers={"Content-Type": "application/json",
+                 "x-internal-secret": PLATFORM_SECRET,
+                 "User-Agent": "platform/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = resp.read()
+            return resp.status, (json.loads(body) if body else {})
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except Exception:
+            return e.code, {"error": f"Weave returned {e.code}"}
+    except Exception as e:
+        return 502, {"error": f"Weave unreachable ({type(e).__name__})"}
+
+
 # ---------------------------------------------------------------------- page
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -1467,6 +1500,18 @@ button.pctl.main svg{width:56px;height:56px}
 .switch.on{background:var(--accent-dim);border-color:var(--accent)}
 .switch.on i{left:36px;background:var(--accent)}
 #s-close{width:100%;min-height:60px;margin-top:20px;border:0;border-radius:var(--radius-btn);background:var(--accent);color:#000;font-size:22px;font-weight:800;cursor:pointer}
+.urow{padding:14px 0;border-top:1px solid var(--glass-border)}
+.urow .uhead{display:flex;align-items:center;gap:14px}
+.urow .uname{font-size:22px;font-weight:750;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.urow .adminlab{color:var(--muted-text);font-size:15px;font-weight:650}
+.uchips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.uchip{min-height:44px;border-radius:var(--radius-pill);border:1px solid var(--glass-border);background:var(--glass);color:var(--muted-text);font-size:16px;font-weight:700;padding:8px 16px;cursor:pointer;text-transform:capitalize}
+.uchip.on{background:var(--accent-dim);color:var(--accent);border-color:var(--accent)}
+.udel{border:1px solid var(--glass-border);background:transparent;color:var(--red);border-radius:var(--radius-btn);min-height:44px;padding:8px 14px;font-size:16px;font-weight:700;cursor:pointer}
+.uform{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.uform input{flex:1;min-width:160px;min-height:52px;border-radius:var(--radius-btn);border:1px solid var(--glass-border);background:var(--glass);color:var(--ink);font-size:18px;padding:10px 14px;font-family:var(--font)}
+#u-create{min-height:52px;border:0;border-radius:var(--radius-btn);background:var(--accent);color:#000;font-size:18px;font-weight:800;padding:10px 22px;cursor:pointer}
+#u-msg{color:var(--amber);font-size:16px;min-height:20px;margin-top:8px}
 @media(max-height:520px){#gear{width:48px;height:48px;top:1.4vh}#gear svg{width:24px;height:24px}.sheet{padding:16px 24px}.sheet h1{font-size:24px}.srow{padding:10px 0;font-size:18px}.swatch,#s-accent-custom{width:38px;height:38px}}
 </style></head><body><div id="shift">
 <main id="deck"></main>
@@ -1481,6 +1526,11 @@ button.pctl.main svg{width:56px;height:56px}
 <div class="srow"><span>Corner radius<span class="hint">Cards and buttons</span></span><input type="range" id="s-radius" min="0" max="28" step="2"></div>
 <div class="srow"><span>Night mode<span class="hint">Dim red 8 PM to 5 AM</span></span><button class="switch" id="s-night" onclick="setSetting('night_mode',!PSET.night_mode)" aria-label="Toggle night mode"><i></i></button></div>
 <div class="srow"><span>Return to clock<span class="hint">Idle time before Platform goes home</span></span><span class="seg" id="s-return"></span></div>
+<div class="srow"><span>Users<span class="hint">One account for the fleet. Admins get every app; toggles grant non-admins per app.</span></span></div>
+<div id="u-list"><p class="sub">Loading users\u2026</p></div>
+<div class="uform"><input id="u-name" placeholder="Username" autocomplete="off"><input id="u-pass" type="password" placeholder="Password" autocomplete="new-password"><button id="u-create" onclick="createUser()">Create user</button></div>
+<div class="uchips" id="u-new-apps"></div>
+<div id="u-msg"></div>
 <button id="s-close" onclick="closeSettings()">Done</button>
 </div></div>
 <div id="toast"></div>
@@ -1869,9 +1919,44 @@ clearTimeout(saveTimer);saveTimer=setTimeout(async()=>{try{const r=await fetch('
 if(r.ok)applySettings((await r.json()).settings);}catch(e){}},250);}
 document.getElementById('s-glass').addEventListener('input',e=>setSetting('glass',e.target.value/100));
 document.getElementById('s-radius').addEventListener('input',e=>setSetting('radius',+e.target.value));
-function openSettings(){paintSettings();document.getElementById('settings').classList.add('open');lastTouch=Date.now();}
+function openSettings(){paintSettings();loadUsers();document.getElementById('settings').classList.add('open');lastTouch=Date.now();}
 function closeSettings(){document.getElementById('settings').classList.remove('open');lastTouch=Date.now();}
 document.getElementById('settings').addEventListener('click',e=>{if(e.target.id==='settings')closeSettings();});
+/* Platform user management: proxies to Weave internal API server-side. */
+const FLEET=['weave','reel','practice','beast','platform'];
+let USERS=[],newApps=new Set(['weave']),newAdmin=false;
+function uMsg(m){document.getElementById('u-msg').textContent=m||'';}
+async function loadUsers(){try{const r=await fetch('/api/users');const d=await r.json();
+if(!r.ok)throw new Error(d.error||('HTTP '+r.status));USERS=d.users||d;paintUsers();}
+catch(e){document.getElementById('u-list').innerHTML='<p class="sub">Users unavailable: '+esc(e.message)+'</p>';}}
+function paintUsers(){document.getElementById('u-list').innerHTML=USERS.map(u=>`
+<div class="urow"><div class="uhead"><span class="uname">${esc(u.username)}</span>
+<span class="adminlab">Admin</span><button class="switch${u.is_admin?' on':''}" onclick="patchUser('${u.id}',{is_admin:${u.is_admin?'false':'true'}})" aria-label="Toggle admin for ${esc(u.username)}"><i></i></button>
+<button class="udel" onclick="deleteUser('${u.id}','${esc(u.username)}')">Delete</button></div>
+<div class="uchips">${FLEET.map(a=>`<button class="uchip${(u.apps||[]).includes(a)?' on':''}" onclick="toggleApp('${u.id}','${a}')">${a}</button>`).join('')}</div></div>`).join('')
+paintNewApps();}
+function paintNewApps(){document.getElementById('u-new-apps').innerHTML=
+`<button class="uchip${newAdmin?' on':''}" onclick="newAdmin=!newAdmin;paintNewApps()">admin</button>`
++FLEET.map(a=>`<button class="uchip${newApps.has(a)?' on':''}" onclick="newApps.has('${a}')?newApps.delete('${a}'):newApps.add('${a}');paintNewApps()">${a}</button>`).join('');}
+async function patchUser(id,body){uMsg('');try{const r=await fetch('/api/users/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));await loadUsers();}
+catch(e){uMsg(e.message);}}
+function toggleApp(id,app){const u=USERS.find(x=>x.id===id);if(!u)return;
+const apps=new Set(u.apps||[]);apps.has(app)?apps.delete(app):apps.add(app);
+patchUser(id,{apps:[...apps]});}
+async function createUser(){const username=document.getElementById('u-name').value.trim();
+const password=document.getElementById('u-pass').value;
+if(!username||!password){uMsg('Username and password required');return;}
+uMsg('');try{const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},
+body:JSON.stringify({username,password,is_admin:newAdmin,apps:[...newApps]})});
+const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+document.getElementById('u-name').value='';document.getElementById('u-pass').value='';
+newApps=new Set(['weave']);newAdmin=false;await loadUsers();uMsg('Created '+username);}
+catch(e){uMsg(e.message);}}
+async function deleteUser(id,name){if(!confirm('Delete user '+name+'? This removes their fleet account.'))return;
+uMsg('');try{const r=await fetch('/api/users/'+id,{method:'DELETE'});
+const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));await loadUsers();}
+catch(e){uMsg(e.message);}}
 async function load(){if(player.open)return;try{const d=await (await fetch('/api/data')).json();
 const keep=idx;const tops=[...deck.querySelectorAll('.list')].map(l=>l.scrollTop);
 if(d.theme){const r=document.documentElement.style,t=d.theme;
@@ -1996,6 +2081,9 @@ class Handler(BaseHTTPRequestHandler):
                                   "application/json", 404)
         if self.path.startswith("/reel/"):
             return self._reel_proxy("GET")
+        if self.path == "/api/users":
+            code, obj = weave_users("GET")
+            return self._send(json.dumps(obj), "application/json", code)
         if self.path == "/api/settings":
             return self._send(json.dumps(settings_payload()),
                               "application/json",
@@ -2013,6 +2101,29 @@ class Handler(BaseHTTPRequestHandler):
             data["generated_at"] = datetime.now(LOCAL_TZ).isoformat()
             return self._send(json.dumps(data), "application/json")
         return self._send('{"error":"not found"}', "application/json", 404)
+
+    def _user_id_path(self):
+        m = re.fullmatch(r"/api/users/([A-Za-z0-9-]+)", self.path)
+        return m.group(1) if m else None
+
+    def do_PATCH(self):
+        uid = self._user_id_path()
+        if not uid:
+            return self._send('{"error":"not found"}', "application/json", 404)
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except Exception:
+            payload = {}
+        code, obj = weave_users("PATCH", f"/api/internal/users/{uid}", payload)
+        return self._send(json.dumps(obj), "application/json", code)
+
+    def do_DELETE(self):
+        uid = self._user_id_path()
+        if not uid:
+            return self._send('{"error":"not found"}', "application/json", 404)
+        code, obj = weave_users("DELETE", f"/api/internal/users/{uid}")
+        return self._send(json.dumps(obj), "application/json", code)
 
     def do_HEAD(self):
         if self.path.startswith("/reel/"):
@@ -2035,6 +2146,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(json.dumps(obj), "application/json", code)
         if self.path == "/api/tasks/reopen":
             code, obj = set_task_completed(payload.get("uid", ""), False)
+            return self._send(json.dumps(obj), "application/json", code)
+        if self.path == "/api/users":
+            code, obj = weave_users("POST", payload=payload)
             return self._send(json.dumps(obj), "application/json", code)
         if self.path == "/api/settings":
             try:

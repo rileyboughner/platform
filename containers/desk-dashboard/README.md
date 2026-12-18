@@ -93,3 +93,19 @@ defaults are the shared design tokens).
   the browser (mixed content). Wiring each app's server to poll
   `http://100.124.77.118:8104/api/settings` is the follow-up; until then
   Platform itself is the live consumer.
+
+## User management
+
+Settings sheet Users section: create users, admin flag, per-app access
+chips (Weave/Reel/Practice/Beast/Platform), delete. Weave is the
+identity store (`user_app_access` table, migration 0025); admins
+implicitly have every app, non-admins need a grant. Enforcement:
+Weave login + session extractor, Reel login + session (live lookup),
+Practice/Beast login via Weave `POST /api/auth/verify` (no session
+minted). Platform proxies user CRUD to Weave `/api/internal/users`
+with `PLATFORM_INTERNAL_SECRET` (both .env files, server-side only).
+Platform itself remains tailnet-trusted on the kiosk (no login); its
+access flag is the grant record for when it gets one. Existing
+Practice cookies (30d) and Beast public reads are unchanged; Beast
+writes now use Weave username+password, shared password retired.
+Backfill Dec 18 2026: admins all apps, kaleb weave+reel.
