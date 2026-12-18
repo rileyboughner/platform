@@ -839,7 +839,7 @@ def fetch_weave():
 
     Weave's /api/playback needs Riley's session token; reading the DB
     read-only avoids minting/storing credentials. Uncached: one indexed
-    row read is sub-ms, and the now-playing card polls every 2.5s.
+    row read is sub-ms, and the now-playing card polls every 1s.
     Position is extrapolated from updated_at (UTC) while playing so the
     progress bar is current between Weave's own state writes.
     """
@@ -933,18 +933,26 @@ def _age_secs(ts):
     return max(0.0, (datetime.now(timezone.utc) - dt).total_seconds())
 
 
+def _reel_user_ids():
+    """Riley's Reel user ids (both aliases), cached 5 min: the watch
+    poll runs every 800ms and the ids never change in practice."""
+    def fetch():
+        con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            marks = ",".join("?" * len(REEL_USERS))
+            return [r[0] for r in con.execute(
+                f"SELECT id FROM users WHERE username IN ({marks})", REEL_USERS)]
+        finally:
+            con.close()
+    return cached("reel_user_ids", 300, fetch)
+
+
 def _watching_from_db():
     """Latest watch_state across Riley's Reel accounts, read-only SQLite
     (same pattern as Weave now-playing). This is the selection source of
     truth: whichever account he is actually watching under, latest
     updated_at wins. Returns item dict or None; raises on DB errors."""
-    con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
-    try:
-        marks = ",".join("?" * len(REEL_USERS))
-        user_ids = [r[0] for r in con.execute(
-            f"SELECT id FROM users WHERE username IN ({marks})", REEL_USERS)]
-    finally:
-        con.close()
+    user_ids = _reel_user_ids()
     if not user_ids:
         return None
     con = sqlite3.connect(f"file:{REEL_DB}?mode=ro", uri=True, timeout=5)
@@ -1020,13 +1028,7 @@ def _handoff_from_db():
     """Latest playback_handoff row across Riley's accounts, or None.
     Table may not exist until Reel server migrates; then no handoff."""
     try:
-        con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
-        try:
-            marks = ",".join("?" * len(REEL_USERS))
-            user_ids = [r[0] for r in con.execute(
-                f"SELECT id FROM users WHERE username IN ({marks})", REEL_USERS)]
-        finally:
-            con.close()
+        user_ids = _reel_user_ids()
         if not user_ids:
             return None
         con = sqlite3.connect(f"file:{REEL_DB}?mode=ro", uri=True, timeout=5)
@@ -1078,15 +1080,7 @@ def get_next_episode(episode_id):
                 return {"available": True, "item": None}
             position = 0
             try:
-                wcon = sqlite3.connect(
-                    f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
-                try:
-                    marks = ",".join("?" * len(REEL_USERS))
-                    user_ids = [r[0] for r in wcon.execute(
-                        f"SELECT id FROM users WHERE username IN ({marks})",
-                        REEL_USERS)]
-                finally:
-                    wcon.close()
+                user_ids = _reel_user_ids()
                 if user_ids:
                     marks = ",".join("?" * len(user_ids))
                     w = con.execute(
@@ -1118,7 +1112,10 @@ _REEL_PROXY_OK = re.compile(
     r"^/api/(stream/(movie|episode)/[^/]+(/file|/transcode)?"
     r"|stream/transcode/[^/]+/[^/]+"
     r"|watch/(movie|episode)/[^/]+"
-    r"|handoff/(claim|heartbeat|ack-return))$")
+    # Bare /handoff = POST create (dashboard-initiated Watch here opens
+    # the row, then claims it to on_desk so Reel web sees it playing
+    # on the desk); claim/heartbeat/ack-return as before.
+    r"|handoff(/(claim|heartbeat|ack-return))?)$")
 
 
 # ------------------------------------------------------------------- theme
@@ -1244,10 +1241,15 @@ button.watch-here:active{transform:scale(.97)}
 #p-row{display:flex;align-items:center;gap:26px}
 #p-time{color:#fff;font-size:24px;font-variant-numeric:tabular-nums;min-width:230px}
 #p-row .spacer{flex:1}
-button.pctl{min-width:96px;height:84px;border-radius:22px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.10);color:#fff;font-size:26px;font-weight:800;cursor:pointer;padding:0 22px;display:flex;align-items:center;justify-content:center}
+button.pctl{min-width:104px;height:92px;border-radius:22px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.10);color:#fff;font-size:26px;font-weight:800;cursor:pointer;padding:0 22px;display:flex;align-items:center;justify-content:center}
 button.pctl svg{width:40px;height:40px;fill:currentColor}
 button.pctl:active{transform:scale(.94);background:rgba(255,255,255,.25)}
-button.pctl.main{background:#fff;color:#000;border:0;min-width:120px}
+button.pctl.main{background:#fff;color:#000;border:0;min-width:176px;height:104px;border-radius:26px}
+button.pctl.main svg{width:56px;height:56px}
+#p-bigplay{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:190px;height:190px;border-radius:999px;border:0;background:rgba(255,255,255,.92);color:#000;cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 24px 70px rgba(0,0,0,.6);z-index:2}
+#p-bigplay.show{display:flex}
+#p-bigplay svg{width:84px;height:84px;fill:currentColor;margin-left:10px}
+#p-bigplay:active{transform:translate(-50%,-50%) scale(.94)}
 @media(max-aspect-ratio:1/1){.home-grid{grid-template-columns:1fr}#clock{font-size:22vw}}
 
 .list{display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:calc(100vh - 130px);touch-action:pan-x pan-y;overscroll-behavior-y:contain;padding-right:6px;scrollbar-width:thin;mask-image:linear-gradient(to bottom,#000 92%,transparent)}
@@ -1279,7 +1281,7 @@ button.pctl.main{background:#fff;color:#000;border:0;min-width:120px}
 <div id="toast"></div>
 </div>
 <div id="handoff"><div><div class="h-title" id="h-title"></div><div class="h-sub" id="h-sub"></div></div><button class="h-watch" onclick="handoffWatch()">Watch here</button><button class="h-dismiss" onclick="handoffDismiss()">Dismiss</button></div>
-<div id="player"><video id="p-video" playsinline></video><div id="p-status"></div>
+<div id="player"><video id="p-video" playsinline></video><div id="p-status"></div><button id="p-bigplay" onclick="togglePlay()" aria-label="Play"></button>
 <div id="p-controls"><div id="p-title"></div><input type="range" id="p-seek" min="0" max="100" step="1" value="0">
 <div id="p-row"><span id="p-time">0:00 / 0:00</span><span class="spacer"></span>
 <button class="pctl" onclick="seekBy(-10)" aria-label="Back 10 seconds">-10s</button>
@@ -1292,7 +1294,7 @@ button.pctl.main{background:#fff;color:#000;border:0;min-width:120px}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const deck=document.getElementById('deck');
 let idx=0,total=7,lastTouch=Date.now(),watchAlert=false;
-const player={open:false,mediaType:null,id:null,title:'',duration:0,offset:0,mode:null,hls:null,saveTimer:null,tickTimer:null,ctlTimer:null,lastSaved:-1,retries:0};
+const player={open:false,mediaType:null,id:null,title:'',duration:0,offset:0,mode:null,hls:null,saveTimer:null,tickTimer:null,ctlTimer:null,lastSaved:-1,retries:0,ready:false,nextPreload:null,handoffDeadline:0};
 function go(i){idx=Math.max(0,Math.min(total-1,i));deck.scrollTo({left:idx*deck.clientWidth,behavior:'smooth'});paintDots();}
 function paintDots(){document.querySelectorAll('.dot').forEach((d,i)=>{d.classList.toggle('active',i===idx);d.classList.toggle('alert',i===3&&watchAlert&&i!==idx);});}
 deck.addEventListener('scroll',()=>{const i=Math.round(deck.scrollLeft/deck.clientWidth);if(i!==idx){idx=i;paintDots();}lastTouch=Date.now();},{passive:true});
@@ -1390,11 +1392,28 @@ function markHandoffSeen(m){if(m&&m.desk_handoff_at)try{localStorage.setItem('de
 if(m)lastBannerMedia=m.id;}
 function handoffDismiss(){markHandoffSeen(watchData&&watchData.item);hideHandoff();}
 function handoffWatch(){markHandoffSeen(watchData&&watchData.item);hideHandoff();go(3);startWatch();}
-async function handoffPost(path,body){try{await fetch('/reel'+path,{method:'POST',
-headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});}catch(e){}}
-async function pollWatch(){try{const d=await (await fetch('/api/watching')).json();watchData=d;
+async function handoffPost(path,body){try{const r=await fetch('/reel'+path,{method:'POST',
+headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+return {ok:r.ok,data:await r.json().catch(()=>null)};}catch(e){return {ok:false,data:null};}}
+let handoffCreating=false,handoffSuppressed=false;
+// Dashboard-initiated playback (Watch here / banner / auto-advance with
+// no row) must still open the server handoff row and claim it to
+// on_desk, or Reel web never sees playback move to the desk (no
+// overlay, no Move back) and the heartbeat 409s. Laptop-initiated
+// handoffs arrive already claimed (handoffActive) and skip this.
+async function ensureDeskHandoff(m){if(handoffActive||handoffCreating||handoffSuppressed||!m)return;
+handoffCreating=true;
+try{const start=await handoffPost('/api/handoff',{media_type:m.media_type,media_id:m.id,
+position_secs:Math.max(0,Math.floor(m.position_secs||0)),
+duration_secs:m.duration_secs?Math.floor(m.duration_secs):null,device_name:'desk-dashboard'});
+if(start.ok){const claim=await handoffPost('/api/handoff/claim',
+{device_name:'desk-dashboard',position_secs:Math.max(0,Math.floor(m.position_secs||0))});
+if(claim.ok)handoffActive=true;}}
+finally{handoffCreating=false;}}
+let pollWatchBusy=false;
+async function pollWatch(){if(pollWatchBusy)return;pollWatchBusy=true;try{const d=await (await fetch('/api/watching')).json();watchData=d;
 const ho=d&&d.handoff;
-if(ho&&ho.state==='pending_desk'&&ho.age_secs!=null&&ho.age_secs<60){
+if(ho&&ho.state==='pending_desk'&&!handoffCreating&&ho.age_secs!=null&&ho.age_secs<60){
 const key=ho.media_id+'|'+ho.updated_at;
 if(key!==handledHandoff){handledHandoff=key;hideHandoff();go(3);
 await handoffPost('/api/handoff/claim',{device_name:'desk-dashboard',position_secs:ho.position_secs});
@@ -1405,7 +1424,7 @@ subtitle:(d.item&&d.item.id===ho.media_id)?d.item.subtitle:null,
 poster_url:(d.item&&d.item.id===ho.media_id)?d.item.poster_url:null,
 position_secs:ho.position_secs,duration_secs:ho.duration_secs});}}
 if(ho&&ho.state==='returning'&&!returningHandled){
-returningHandled=true;
+returningHandled=true;handoffSuppressed=true;
 if(player.open&&player.id===ho.media_id){const pos=Math.floor(absPos());handoffActive=false;pVideo().pause();
 await handoffPost('/api/handoff/ack-return',{device_name:'desk-dashboard',position_secs:pos,media_type:player.mediaType,media_id:player.id,duration_secs:player.duration?Math.floor(player.duration):null});
 await stopWatch();}
@@ -1423,31 +1442,53 @@ if(m.desk_handoff_at&&m.handoff_age_secs!=null&&m.handoff_age_secs<600&&m.desk_h
 showHandoff(m,'Sent to desk');}
 else if(m.active&&m.age_secs<120&&m.id!==watchBaseline&&m.id!==lastBannerMedia){
 lastBannerMedia=m.id;showHandoff(m,'Playing in Reel');}}
-}catch(e){}}
+}catch(e){}finally{pollWatchBusy=false;}}
 // ---------------------------------------------------------- desk player
 const pVideo=()=>document.getElementById('p-video');
 function pStatus(t){document.getElementById('p-status').textContent=t||'';}
 function absPos(){const v=pVideo();return player.mode==='direct'?v.currentTime:player.offset+v.currentTime;}
 function pokeControls(){const c=document.getElementById('p-controls');c.classList.remove('hidden');
 clearTimeout(player.ctlTimer);player.ctlTimer=setTimeout(()=>{const v=pVideo();if(!v.paused&&v.readyState>2)c.classList.add('hidden');},4000);}
-function paintPlay(){document.getElementById('p-play').innerHTML=pVideo().paused?ICO.play:ICO.pause;}
+function paintPlay(){const paused=pVideo().paused;
+document.getElementById('p-play').innerHTML=paused?ICO.play:ICO.pause;
+const big=document.getElementById('p-bigplay');big.innerHTML=ICO.play;
+big.classList.toggle('show',player.open&&paused&&!player.advancing);}
 function tryPlay(){const v=pVideo();v.play().catch(()=>{
 // Async stream prep outlives the tap's user activation, so unmuted
 // autoplay is often blocked: start muted (always allowed), then unmute.
 v.muted=true;v.play().then(()=>setTimeout(()=>{v.muted=false;},400))
 .catch(()=>{pStatus('Tap play');pokeControls();});});}
 function playerTick(){if(!player.open)return;const pos=absPos(),dur=player.duration;
+if(player.mediaType==='episode'&&dur>0&&dur-pos<90&&pos>0)preloadNext();
 document.getElementById('p-time').textContent=fmtDur(pos)+' / '+fmtDur(dur);
 const seek=document.getElementById('p-seek');if(dur>0&&document.activeElement!==seek){seek.max=Math.floor(dur);seek.value=Math.floor(pos);}
 paintPlay();}
+// Preload next-episode row + stream info in the last 90s so the
+// ended -> next transition skips both round trips (transcode session
+// start is the remaining cost; pre-starting ffmpeg would race the
+// current session, so that stays at transition time).
+async function preloadNext(){if(player.nextPreload&&player.nextPreload.forId===player.id)return;
+const forId=player.id;player.nextPreload={forId,item:null,info:null};
+try{const d=await (await fetch('/api/next-episode?id='+encodeURIComponent(forId))).json();
+if(!player.open||player.id!==forId||!d||!d.item)return;
+player.nextPreload.item=d.item;
+if(d.item.poster_url){const img=new Image();img.src=d.item.poster_url;}
+const r=await fetch(`/reel/api/stream/${d.item.media_type}/${d.item.id}`);
+if(r.ok&&player.open&&player.id===forId)player.nextPreload.info=await r.json();
+}catch(e){}}
 async function saveWatch(force){if(!player.open||!player.id)return;const pos=Math.floor(absPos());
-if(!isFinite(pos)||pos<0)return;if(!force&&pos===player.lastSaved)return;player.lastSaved=pos;
+if(!isFinite(pos)||pos<0)return;
+if(!handoffActive&&Date.now()<player.handoffDeadline)
+ensureDeskHandoff({media_type:player.mediaType,id:player.id,position_secs:pos,duration_secs:player.duration||null});
+if(!force&&pos===player.lastSaved){if(handoffActive)handoffPost('/api/handoff/heartbeat',
+{device_name:'desk-dashboard',position_secs:pos,media_type:player.mediaType,media_id:player.id,duration_secs:player.duration?Math.floor(player.duration):null});return;}
+player.lastSaved=pos;
 try{await fetch(`/reel/api/watch/${player.mediaType}/${player.id}`,{method:'POST',keepalive:true,
 headers:{'Content-Type':'application/json'},
 body:JSON.stringify({position_secs:pos,duration_secs:player.duration?Math.floor(player.duration):null})});
 if(handoffActive)handoffPost('/api/handoff/heartbeat',{device_name:'desk-dashboard',position_secs:pos,media_type:player.mediaType,media_id:player.id,duration_secs:player.duration?Math.floor(player.duration):null});
 }catch(e){}}
-function teardownSource(){const v=pVideo();
+function teardownSource(){player.ready=false;const v=pVideo();
 if(player.hls){try{player.hls.destroy();}catch(e){}player.hls=null;}
 v.removeAttribute('src');try{v.load();}catch(e){}}
 async function startTranscodeAt(absStart){const v=pVideo();player.mode='hls';player.offset=absStart;player.retries=0;
@@ -1471,17 +1512,27 @@ else pStatus('Playback failed ('+data.details+')');});
 hls.loadSource(url);hls.attachMedia(v);}
 else if(v.canPlayType('application/vnd.apple.mpegurl')){v.src=url;pStatus('');tryPlay();}
 else pStatus('HLS not supported in this WebView');}
-async function startWatch(override){const m=override||(watchData&&watchData.item);if(!m)return;
+async function startWatch(override,preloadedInfo){const m=override||(watchData&&watchData.item);if(!m)return;
 hideHandoff();player.open=true;player.advancing=false;player.mediaType=m.media_type;player.id=m.id;
 player.title=m.title+(m.subtitle?' \u00b7 '+m.subtitle:'');player.duration=m.duration_secs||0;
-player.lastSaved=-1;document.getElementById('player').classList.add('open');
+player.lastSaved=-1;player.ready=false;player.nextPreload=null;
+player.handoffDeadline=Date.now()+30000;handoffSuppressed=false;
+document.getElementById('player').classList.add('open');
 document.getElementById('p-title').textContent=player.title;pStatus('Loading…');pokeControls();
 if(m.poster_url)pVideo().poster=m.poster_url;else pVideo().removeAttribute('poster');
 clearInterval(player.saveTimer);clearInterval(player.tickTimer);
-player.saveTimer=setInterval(()=>{if(!pVideo().paused)saveWatch(false);},5000);
+player.saveTimer=setInterval(()=>{if(!pVideo().paused)saveWatch(false);},3000);
 player.tickTimer=setInterval(playerTick,500);
-let info=null;try{const r=await fetch(`/reel/api/stream/${m.media_type}/${m.id}`);
-if(r.ok)info=await r.json();}catch(e){}
+let info=preloadedInfo||null;
+// Handoff-row creation runs beside the stream-info fetch, not before
+// it, so Watch here pays no extra serial latency for the overlay.
+const ensureP=ensureDeskHandoff(m);
+if(!info){try{const r=await fetch(`/reel/api/stream/${m.media_type}/${m.id}`);
+if(r.ok)info=await r.json();}catch(e){}}
+await ensureP;paintPlay();
+if(handoffActive)handoffPost('/api/handoff/heartbeat',{device_name:'desk-dashboard',
+position_secs:Math.max(0,Math.floor(m.position_secs||0)),media_type:m.media_type,media_id:m.id,
+duration_secs:m.duration_secs?Math.floor(m.duration_secs):null});
 if(info&&info.duration_secs)player.duration=info.duration_secs;
 const start=Math.max(0,m.position_secs||0);
 if(info&&info.direct_play){player.mode='direct';player.offset=0;teardownSource();const v=pVideo();
@@ -1503,22 +1554,30 @@ function seekBy(d){seekToAbs(absPos()+d);}
 // Episode ended: save final position (Reel marks >90% watched), then
 // auto-advance to the next episode (next in season, then next season)
 // and keep playing. Movies and series finales just show Finished.
-async function onEnded(){if(!player.open||player.advancing)return;player.advancing=true;
-await saveWatch(true);
-if(player.mediaType==='episode'){pStatus('Up next\\u2026');pokeControls();
-try{const d=await (await fetch('/api/next-episode?id='+encodeURIComponent(player.id))).json();
-if(player.open&&d&&d.item){await startWatch(d.item);return;}}catch(e){}}
-player.advancing=false;pStatus('Finished');pokeControls();}
-async function stopWatch(){if(!player.open)return;await saveWatch(true);
-const v=pVideo();v.pause();teardownSource();
+async function onEnded(){if(!player.open||player.advancing)return;player.advancing=true;paintPlay();
+const saveP=saveWatch(true);
+if(player.mediaType==='episode'){pStatus('Up next\u2026');pokeControls();
+const pre=(player.nextPreload&&player.nextPreload.forId===player.id)?player.nextPreload:null;
+try{const d=pre&&pre.item?{item:pre.item}
+:await (await fetch('/api/next-episode?id='+encodeURIComponent(player.id))).json();
+await saveP;
+if(player.open&&d&&d.item){await startWatch(d.item,pre?pre.info:null);return;}}catch(e){}}
+await saveP;
+player.advancing=false;pStatus('Finished');pokeControls();paintPlay();}
+async function stopWatch(){if(!player.open)return;handoffSuppressed=true;await saveWatch(true);
+player.ready=false;const v=pVideo();v.pause();teardownSource();
 clearInterval(player.saveTimer);clearInterval(player.tickTimer);
-player.open=false;document.getElementById('player').classList.remove('open');
+player.open=false;document.getElementById('player').classList.remove('open');paintPlay();
 watchSig='';pollWatch();load();}
 document.addEventListener('DOMContentLoaded',()=>{
 const v=pVideo();
-v.addEventListener('click',()=>{pokeControls();togglePlay();});
-v.addEventListener('pause',()=>{paintPlay();pokeControls();});
+v.addEventListener('click',()=>{const hidden=document.getElementById('p-controls').classList.contains('hidden');
+pokeControls();if(!hidden)togglePlay();});
+v.addEventListener('pause',()=>{paintPlay();pokeControls();
+if(player.open&&player.ready)saveWatch(true);});
+v.addEventListener('playing',()=>{player.ready=true;paintPlay();});
 v.addEventListener('play',()=>{paintPlay();pokeControls();});
+paintPlay();
 v.addEventListener('ended',()=>{onEnded();});
 v.addEventListener('error',()=>{if(player.open&&player.mode==='direct')pStatus('Playback error');});
 const seek=document.getElementById('p-seek');
@@ -1526,6 +1585,7 @@ seek.addEventListener('change',()=>seekToAbs(parseFloat(seek.value)));
 document.getElementById('player').addEventListener('touchstart',pokeControls,{passive:true});
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveWatch(true);});
+window.addEventListener('pagehide',()=>{saveWatch(true);});
 
 let returningHandled=false;
 let npSig='',npPos=0,npDur=0,npPlaying=false,npAt=0,npEtag='';
@@ -1538,8 +1598,9 @@ const sig=d.available&&d.playing?[d.playing.title,d.playing.artist,d.playing.art
 if(d.playing){npPos=d.playing.position_secs||0;npDur=d.playing.duration_secs||0;npPlaying=!!d.playing.is_playing;npAt=Date.now();}
 if(sig!==npSig){npSig=sig;sec.innerHTML='<div class="kicker">Now playing \u00b7 Weave</div>'+media(d);}
 npTick();}
-async function pollNP(){try{const r=await fetch('/api/now-playing',{headers:npEtag?{'If-None-Match':npEtag}:{}});
-if(r.status===304){npTick();return;}npEtag=r.headers.get('ETag')||npEtag;npRender(await r.json());}catch(e){}}
+let pollNPBusy=false;
+async function pollNP(){if(pollNPBusy)return;pollNPBusy=true;try{const r=await fetch('/api/now-playing',{headers:npEtag?{'If-None-Match':npEtag}:{}});
+if(r.status===304){npTick();return;}npEtag=r.headers.get('ETag')||npEtag;npRender(await r.json());}catch(e){}finally{pollNPBusy=false;}}
 async function wcmd(c){if(c==='play'||c==='pause'){npPos=npPos+(npPlaying?(Date.now()-npAt)/1000:0);npAt=Date.now();npPlaying=(c==='play');
 const b=document.getElementById('np-play');if(b){b.innerHTML=npPlaying?ICO.pause:ICO.play;b.setAttribute('onclick',`wcmd('${npPlaying?'pause':'play'}')`);}}
 try{await fetch('/api/weave/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});}catch(e){}
@@ -1585,7 +1646,7 @@ tick();npSig='';npRender(d.weave);deck.querySelectorAll('.list').forEach((l,i)=>
 }catch(e){deck.innerHTML='<section class="slide"><div class="big">Error</div><p class="mut">'+esc(e.message)+'</p></section>';}}
 
 // native nested scrolling: browser direction-locks list (pan-y) vs deck (pan-x)
-load();pollWatch();setInterval(load,30000);setInterval(pollNP,2500);setInterval(npTick,1000);setInterval(pollWatch,2000);
+load();pollWatch();pollNP();setInterval(load,30000);setInterval(pollNP,1000);setInterval(npTick,500);setInterval(pollWatch,800);
 </script></body></html>
 """
 
