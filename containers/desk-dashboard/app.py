@@ -571,10 +571,10 @@ body{margin:0;background:radial-gradient(1100px 600px at 12% 0%,color-mix(in srg
 #shift{height:100%;transition:transform 2s ease}
 #deck{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 #deck::-webkit-scrollbar{display:none}
-.slide{flex:0 0 100vw;width:100vw;height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:4.5vh 5vw 9vh;display:flex;flex-direction:column;justify-content:center}
-.kicker{font-size:clamp(14px,1.6vw,20px);letter-spacing:.22em;text-transform:uppercase;font-weight:700;margin-bottom:2.2vh}
+.slide{flex:0 0 100vw;width:100vw;height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:2vh 4vw 6vh;display:flex;flex-direction:column;justify-content:center}
+.kicker{font-size:clamp(14px,1.6vw,20px);letter-spacing:.22em;text-transform:uppercase;font-weight:700;margin-bottom:1.2vh}
 .cyan .kicker{color:var(--cyan)}.violet .kicker{color:var(--violet)}.teal .kicker{color:var(--teal)}.amber .kicker{color:var(--amber)}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:32px;padding:4vh 3.2vw;backdrop-filter:blur(14px);max-height:100%;overflow:hidden}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:32px;padding:2.5vh 2.5vw;flex:1;display:flex;flex-direction:column;justify-content:center;backdrop-filter:blur(14px);max-height:100%;overflow:hidden}
 #clock{font-size:clamp(110px,17vw,240px);font-weight:800;letter-spacing:-.04em;line-height:.92}
 #date{color:var(--mut);font-size:clamp(22px,2.6vw,36px);margin-top:1.2vh}
 .home-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:4vw;align-items:center}
@@ -592,7 +592,7 @@ button.toggle:disabled{opacity:.35;cursor:default}
 .bar{height:14px;border-radius:999px;background:rgba(148,184,255,.15);overflow:hidden;margin:8px 0 16px}
 .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet))}
 .unavail{color:var(--amber);font-size:clamp(22px,2.6vw,36px);line-height:1.4;font-weight:700}
-#dots{position:fixed;left:0;right:0;bottom:3.2vh;display:flex;justify-content:center;gap:14px;z-index:5;pointer-events:none}
+#dots{position:fixed;left:0;right:0;bottom:1.6vh;display:flex;justify-content:center;gap:14px;z-index:5;pointer-events:none}
 .dot{width:13px;height:13px;border-radius:999px;background:rgba(147,161,184,.35);transition:all .35s ease}
 .dot.active{width:42px;background:var(--cyan)}
 #foot{position:fixed;left:5vw;bottom:2.6vh;color:var(--mut);font-size:14px;z-index:5}
@@ -613,7 +613,7 @@ button.ctl.main{width:118px;height:118px;font-size:48px;background:rgba(56,189,2
 body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 @media(max-aspect-ratio:1/1){.home-grid{grid-template-columns:1fr}#clock{font-size:22vw}}
 
-.list{display:flex;flex-direction:column;gap:12px}
+.list{display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:calc(100vh - 130px);touch-action:none;overscroll-behavior:contain;padding-right:6px;scrollbar-width:thin;mask-image:linear-gradient(to bottom,#000 92%,transparent)}
 .item{display:flex;align-items:center;gap:26px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:20px;padding:12px 24px}
 .datechip{flex:0 0 110px;text-align:center;border-right:1px solid var(--line);padding-right:24px}
 .datechip .dow{display:block;font-size:20px;letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);font-weight:700}
@@ -624,6 +624,7 @@ body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 .item .when{flex:0 0 auto;font-size:26px;font-weight:700;color:var(--cyan)}
 .check{flex:0 0 40px;width:40px;height:40px;border-radius:50%;border:3px solid var(--mut)}
 .empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
+#deck{touch-action:pan-x}
 </style></head><body><div id="shift">
 <main id="deck"></main>
 <button class="edge" id="prev" aria-label="Previous card"></button>
@@ -657,14 +658,14 @@ row('Tomorrow',`<span class="mut">${esc(d.tomorrow)} ${d.tomorrow_hi_f}° / ${d.
 row('Humidity · wind',`<span class="mut">${d.humidity}% · ${d.wind_mph} mph</span>`);}
 function calendar(d){if(!d.available)return unavail(d);
 if(!d.events.length)return `<div class="empty"><div class="big">Nothing upcoming</div><p class="mut">No events in the next two weeks.</p></div>`;
-return `<div class="list">`+d.events.slice(0,4).map(e=>{const s=new Date(e.start);
+return `<div class="list">`+d.events.slice(0,12).map(e=>{const s=new Date(e.start);
 const dow=s.toLocaleDateString([],{weekday:'short'}),dnum=s.getDate();
 const when=e.all_day?'All day':s.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 const mon=s.toLocaleDateString([],{month:'long'});
 return `<div class="item"><div class="datechip"><span class="dow">${dow}</span><span class="dnum">${dnum}</span></div><div class="main"><div class="t">${esc(e.title)}</div><div class="s">${mon} \u00b7 ${esc(e.calendar)}</div></div><div class="when">${when}</div></div>`;}).join('')+`</div>`;}
 function tasks(d){if(!d.available)return unavail(d);
 if(!d.tasks.length)return `<div class="empty"><div class="big">All clear</div><p class="mut">No open tasks in Nextcloud Tasks.</p></div>`;
-return `<div class="list">`+d.tasks.slice(0,5).map(t=>{const due=t.due?new Date(t.due):null;
+return `<div class="list">`+d.tasks.slice(0,12).map(t=>{const due=t.due?new Date(t.due):null;
 const when=due?due.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):'No due date';
 const over=due&&due<new Date();
 return `<div class="item"><div class="check"></div><div class="main"><div class="t">${esc(t.title)}</div><div class="s">${over?'Overdue':'Due'}</div></div><div class="when">${esc(when)}</div></div>`;}).join('')+`</div>`;}
@@ -724,6 +725,17 @@ document.getElementById('dots').innerHTML=Array.from({length:total},()=>'<span c
 tick();deck.scrollLeft=keep*deck.clientWidth;idx=keep;paintDots();
 
 }catch(e){deck.innerHTML='<section class="slide"><div class="big">Error</div><p class="mut">'+esc(e.message)+'</p></section>';}}
+
+// direction-locked gestures over scrollable lists
+let g=null;
+document.addEventListener('touchstart',e=>{const list=e.target.closest('.list');if(!list)return;
+g={x:e.touches[0].clientX,y:e.touches[0].clientY,list,axis:null,startScroll:deck.scrollLeft,startTop:list.scrollTop};},{passive:true});
+document.addEventListener('touchmove',e=>{if(!g)return;const t=e.touches[0],dx=t.clientX-g.x,dy=t.clientY-g.y;
+if(!g.axis&&Math.hypot(dx,dy)>14)g.axis=Math.abs(dx)>Math.abs(dy)?'x':'y';
+if(g.axis==='x'){e.preventDefault();deck.scrollLeft=g.startScroll-dx;}
+else if(g.axis==='y'){e.preventDefault();g.list.scrollTop=g.startTop-dy;}},{passive:false});
+document.addEventListener('touchend',e=>{if(!g)return;if(g.axis==='x'){const dx=e.changedTouches[0].clientX-g.x;
+go(idx+(dx<-60?1:dx>60?-1:0));}g=null;});
 load();setInterval(load,30000);
 </script></body></html>
 """
