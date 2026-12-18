@@ -613,7 +613,7 @@ button.ctl.main{width:118px;height:118px;font-size:48px;background:rgba(56,189,2
 body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 @media(max-aspect-ratio:1/1){.home-grid{grid-template-columns:1fr}#clock{font-size:22vw}}
 
-.list{display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:calc(100vh - 130px);touch-action:none;overscroll-behavior:contain;padding-right:6px;scrollbar-width:thin;mask-image:linear-gradient(to bottom,#000 92%,transparent)}
+.list{display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:calc(100vh - 130px);touch-action:pan-x pan-y;overscroll-behavior-y:contain;padding-right:6px;scrollbar-width:thin;mask-image:linear-gradient(to bottom,#000 92%,transparent)}
 .item{display:flex;align-items:center;gap:26px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:20px;padding:12px 24px}
 .datechip{flex:0 0 110px;text-align:center;border-right:1px solid var(--line);padding-right:24px}
 .datechip .dow{display:block;font-size:20px;letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);font-weight:700}
@@ -624,7 +624,7 @@ body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
 .item .when{flex:0 0 auto;font-size:26px;font-weight:700;color:var(--cyan)}
 .check{flex:0 0 40px;width:40px;height:40px;border-radius:50%;border:3px solid var(--mut)}
 .empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
-#deck{touch-action:pan-x}
+#deck{touch-action:pan-x pan-y}
 </style></head><body><div id="shift">
 <main id="deck"></main>
 <button class="edge" id="prev" aria-label="Previous card"></button>
@@ -708,7 +708,7 @@ async function toggle(id){try{await fetch('/api/ha/toggle',{method:'POST',header
 setTimeout(load,600);}
 const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="kicker">${kicker}</div><div class="panel">${inner}</div></section>`;
 async function load(){try{const d=await (await fetch('/api/data')).json();
-const keep=idx;
+const keep=idx;const tops=[...deck.querySelectorAll('.list')].map(l=>l.scrollTop);
 if(d.theme){const r=document.documentElement.style,t=d.theme;
 r.setProperty('--bg',t.bg);r.setProperty('--ink',t.fg);r.setProperty('--mut',t.muted);
 r.setProperty('--cyan',t.accent);r.setProperty('--violet',t.accent);r.setProperty('--teal',t.accent);
@@ -722,20 +722,11 @@ slide('amber','Tasks',tasks(d.tasks))+
 slide('violet','Server',server(d.server));
 total=deck.children.length;
 document.getElementById('dots').innerHTML=Array.from({length:total},()=>'<span class="dot"></span>').join('');
-tick();deck.scrollLeft=keep*deck.clientWidth;idx=keep;paintDots();
+tick();deck.querySelectorAll('.list').forEach((l,i)=>{if(tops[i])l.scrollTop=tops[i];});deck.scrollLeft=keep*deck.clientWidth;idx=keep;paintDots();
 
 }catch(e){deck.innerHTML='<section class="slide"><div class="big">Error</div><p class="mut">'+esc(e.message)+'</p></section>';}}
 
-// direction-locked gestures over scrollable lists
-let g=null;
-document.addEventListener('touchstart',e=>{const list=e.target.closest('.list');if(!list)return;
-g={x:e.touches[0].clientX,y:e.touches[0].clientY,list,axis:null,startScroll:deck.scrollLeft,startTop:list.scrollTop};},{passive:true});
-document.addEventListener('touchmove',e=>{if(!g)return;const t=e.touches[0],dx=t.clientX-g.x,dy=t.clientY-g.y;
-if(!g.axis&&Math.hypot(dx,dy)>14)g.axis=Math.abs(dx)>Math.abs(dy)?'x':'y';
-if(g.axis==='x'){e.preventDefault();deck.scrollLeft=g.startScroll-dx;}
-else if(g.axis==='y'){e.preventDefault();g.list.scrollTop=g.startTop-dy;}},{passive:false});
-document.addEventListener('touchend',e=>{if(!g)return;if(g.axis==='x'){const dx=e.changedTouches[0].clientX-g.x;
-go(idx+(dx<-60?1:dx>60?-1:0));}g=null;});
+// native nested scrolling: browser direction-locks list (pan-y) vs deck (pan-x)
 load();setInterval(load,30000);
 </script></body></html>
 """
