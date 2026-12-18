@@ -13,6 +13,7 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import ssl
 import threading
 import time
@@ -35,6 +36,14 @@ PROMETHEUS_NAMESPACE = os.environ.get("PROMETHEUS_NAMESPACE", "monitoring")
 JOBS_STATE = os.environ.get("JOBS_STATE", "/data/jobs/state.json")
 DOCKER_SOCKET = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
 NC_URL = os.environ.get("NEXTCLOUD_URL", "http://nextcloud").rstrip("/")
+WEAVE_DB = os.environ.get("WEAVE_DB", "/data/weave/weave.db")
+WEAVE_USER = os.environ.get("WEAVE_USER", "rileyboughner")
+WEAVE_URL = os.environ.get("WEAVE_URL", "http://docker-weave-server-1:4533").rstrip("/")
+WEAVE_SECRET = os.environ.get("WEAVE_INTERNAL_SECRET", "")
+THEME_HUB = os.environ.get("THEME_HUB_URL", "http://100.124.77.118:8765").rstrip("/")
+# Host firewall blocks container->host hub access, so a host user timer
+# (desk-dashboard-theme-sync) mirrors hub /state into this file every 30s.
+THEME_FILE = os.environ.get("THEME_FILE", "/app/theme-state.json")
 NC_USER = os.environ.get("NEXTCLOUD_USER", "").strip()
 NC_PASS = os.environ.get("NEXTCLOUD_APP_PASSWORD", "").strip()
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ", "America/New_York"))
@@ -112,6 +121,9 @@ def ha_get(path, timeout=6):
                      {"Authorization": f"Bearer {HA_TOKEN}"}, timeout=timeout)
 
 
+BEDROOM_LIGHTS = ("light.bedroom_main_light_1", "light.desk_light")
+
+
 def get_home():
     def fetch():
         if not HA_TOKEN:
@@ -125,7 +137,7 @@ def get_home():
         by_id = {s["entity_id"]: s for s in states}
         lights = []
         for s in states:
-            if s["entity_id"].startswith("light."):
+            if s["entity_id"] in BEDROOM_LIGHTS:
                 lights.append({
                     "entity_id": s["entity_id"],
                     "name": s["attributes"].get("friendly_name", s["entity_id"]),
@@ -150,29 +162,20 @@ def get_home():
             if s["entity_id"].endswith("_occupancy"):
                 occupancy = s["state"]
                 break
-        media = []
-        for s in states:
-            if s["entity_id"].startswith("media_player."):
-                a = s["attributes"]
-                media.append({
-                    "entity_id": s["entity_id"],
-                    "name": a.get("friendly_name", s["entity_id"]),
-                    "state": s["state"],
-                    "title": a.get("media_title"),
-                    "artist": a.get("media_artist"),
-                    "app": a.get("app_name")})
         return {"available": True, "lights": lights, "climate": climate,
                 "heater_switch": ({"entity_id": "switch.heater_plug",
                                    "state": heater["state"]} if heater else None),
-                "people": people, "occupancy": occupancy, "media": media}
+                "people": people, "occupancy": occupancy}
     return cached("home", 15, fetch)
 
 
-TOGGLE_RE = re.compile(r"^(light\.[a-z0-9_]+|switch\.heater_plug)$")
+# Bedroom-only controls (Riley, 2026-12-17): bedroom main + desk light
+# (both in his bedroom) and the heater plug. Nothing else is toggleable.
+TOGGLE_ALLOWLIST = frozenset(BEDROOM_LIGHTS + ("switch.heater_plug",))
 
 
 def ha_toggle(entity_id):
-    if not TOGGLE_RE.match(entity_id or ""):
+    if entity_id not in TOGGLE_ALLOWLIST:
         return 400, {"error": "entity not toggleable from this dashboard"}
     if not HA_TOKEN:
         return 503, {"error": "Home Assistant token not configured"}
@@ -408,52 +411,174 @@ def get_calendar():
     return cached("calendar", 300, fetch)
 
 
+
+# ------------------------------------------------------------------- weave
+def get_weave():
+    """Now playing from Weave playback_state (read-only SQLite mount).
+
+    Weave's /api/playback needs Riley's session token; reading the DB
+    read-only avoids minting/storing credentials. Display only -- playback
+    commands need an authenticated API session.
+    """
+    def fetch():
+        try:
+            con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
+            try:
+                row = con.execute(
+                    "SELECT p.title,p.artist_name,p.album_name,p.artwork_url,"
+                    "p.is_playing,p.position_secs,p.duration_secs,p.updated_at "
+                    "FROM playback_state p JOIN users u ON u.id=p.user_id "
+                    "WHERE u.username=?", (WEAVE_USER,)).fetchone()
+            finally:
+                con.close()
+        except Exception as e:
+            return unavailable(f"Weave database unreachable ({type(e).__name__})")
+        if not row:
+            return {"available": True, "playing": None}
+        title, artist, album, artwork, is_playing, pos, dur, updated = row
+        return {"available": True, "playing": {
+            "title": title, "artist": artist, "album": album,
+            "artwork_url": artwork, "is_playing": bool(is_playing),
+            "position_secs": pos, "duration_secs": dur,
+            "updated_at": updated}}
+    return cached("weave", 10, fetch)
+
+
+
+def weave_command(command):
+    if command not in ("play", "pause", "next", "prev"):
+        return 400, {"error": "unknown command"}
+    if not WEAVE_SECRET:
+        return 503, {"error": "Weave control not configured"}
+    try:
+        http_json(f"{WEAVE_URL}/api/playback/command/internal",
+                  {"x-internal-secret": WEAVE_SECRET,
+                   "Content-Type": "application/json"},
+                  timeout=8, data=json.dumps({"command": command}).encode(),
+                  method="POST")
+    except urllib.error.HTTPError as e:
+        return 502, {"error": f"Weave returned HTTP {e.code}"}
+    except Exception as e:
+        return 502, {"error": f"Weave unreachable ({type(e).__name__})"}
+    with _cache_lock:
+        _cache.pop("weave", None)
+    return 200, {"ok": True, "command": command}
+
+
+# ------------------------------------------------------------------- theme
+# Palettes mirror dotfiles/config/themes via platform ThemePalette.kt
+# (background/foreground/muted/accent/red roles). Current theme name comes
+# from the theme-sync hub; null/unknown falls back to graphite, same as
+# the launcher. Dashboard polls via /api/data (30s), JS applies live.
+THEMES = {
+    "graphite": ("#0b0b0c", "#e6e6e6", "#3a3a3a", "#c9c9c9", "#5e5e5e"),
+    "catppuccin-mocha": ("#1e1e2e", "#cdd6f4", "#585b70", "#89b4fa", "#f38ba8"),
+    "dracula": ("#282a36", "#f8f8f2", "#6272a4", "#bd93f9", "#ff5555"),
+    "everforest-dark": ("#2f383e", "#d3c6aa", "#404c51", "#7fbbb3", "#e67e80"),
+    "gruvbox-dark": ("#282828", "#ebdbb2", "#7c6f64", "#458588", "#cc241d"),
+    "kanagawa": ("#1f1f28", "#dcd7ba", "#727169", "#7e9cd8", "#c34043"),
+    "nord": ("#2e3440", "#d8dee9", "#4c566a", "#81a1c1", "#bf616a"),
+    "one-dark": ("#282c34", "#979eab", "#393e48", "#61afef", "#e06c75"),
+    "rose-pine": ("#191724", "#e0def4", "#6e6a86", "#9ccfd8", "#eb6f92"),
+    "solarized-dark": ("#001e26", "#708183", "#465a61", "#2075c7", "#d01b24"),
+    "tokyo-night": ("#1a1b26", "#c0caf5", "#414868", "#7aa2f7", "#f7768e"),
+}
+
+
+def get_theme():
+    def fetch():
+        key = None
+        try:
+            with open(THEME_FILE) as f:
+                key = json.load(f).get("theme")
+        except Exception:
+            try:
+                key = http_json(f"{THEME_HUB}/state", timeout=5).get("theme")
+            except Exception:
+                pass
+        if key not in THEMES:
+            key = "graphite"
+        bg, fg, muted, accent, red = THEMES[key]
+        return {"key": key, "bg": bg, "fg": fg, "muted": muted,
+                "accent": accent, "red": red}
+    return cached("theme", 20, fetch)
+
 # ---------------------------------------------------------------------- page
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Desk Dashboard</title>
 <style>
 :root{--bg:#070b14;--card:rgba(20,30,52,.72);--line:rgba(148,184,255,.18);--ink:#f5f8fc;--mut:#93a1b8;--cyan:#38bdf8;--violet:#a78bfa;--teal:#2dd4bf;--amber:#fbbf24;--red:#f87171}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 15% 0%,rgba(56,189,248,.22),transparent 60%),radial-gradient(800px 500px at 90% 100%,rgba(167,139,250,.20),transparent 60%),var(--bg);color:var(--ink);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh;padding:26px}
-#shift{transition:transform 2s ease}
-header{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:20px;gap:16px}
-#clock{font-size:clamp(64px,11vw,128px);font-weight:800;letter-spacing:-.04em;line-height:.95}
-#date{color:var(--mut);font-size:clamp(18px,2.4vw,28px);margin-top:8px}
-.badge{border:1px solid var(--line);border-radius:999px;padding:8px 14px;color:var(--cyan);font-weight:650;background:rgba(56,189,248,.08);white-space:nowrap}
-.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:18px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:22px;backdrop-filter:blur(14px);min-height:170px}
-.card h2{margin:0 0 14px;font-size:15px;letter-spacing:.14em;text-transform:uppercase}
-.cyan h2{color:var(--cyan)}.violet h2{color:var(--violet)}.teal h2{color:var(--teal)}.amber h2{color:var(--amber)}
-.big{font-size:42px;font-weight:750;letter-spacing:-.02em}.mut{color:var(--mut);line-height:1.5}
-.row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-top:1px solid rgba(148,184,255,.12);font-size:18px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(1100px 600px at 12% 0%,color-mix(in srgb,var(--cyan) 16%,transparent),transparent 60%),radial-gradient(900px 600px at 92% 100%,color-mix(in srgb,var(--violet) 14%,transparent),transparent 60%),var(--bg);color:var(--ink);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+#shift{height:100%;transition:transform 2s ease}
+#deck{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#deck::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100vw;width:100vw;height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:4.5vh 5vw 9vh;display:flex;flex-direction:column;justify-content:center}
+.kicker{font-size:clamp(14px,1.6vw,20px);letter-spacing:.22em;text-transform:uppercase;font-weight:700;margin-bottom:2.2vh}
+.cyan .kicker{color:var(--cyan)}.violet .kicker{color:var(--violet)}.teal .kicker{color:var(--teal)}.amber .kicker{color:var(--amber)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:32px;padding:4vh 3.2vw;backdrop-filter:blur(14px);max-height:100%;overflow:hidden}
+#clock{font-size:clamp(110px,17vw,240px);font-weight:800;letter-spacing:-.04em;line-height:.92}
+#date{color:var(--mut);font-size:clamp(22px,2.6vw,36px);margin-top:1.2vh}
+.home-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:4vw;align-items:center}
+.big{font-size:clamp(56px,7vw,104px);font-weight:780;letter-spacing:-.03em;line-height:1}
+.mut{color:var(--mut);line-height:1.5;font-size:clamp(17px,1.9vw,26px)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:1.15vh 0;border-top:1px solid rgba(148,184,255,.12);font-size:clamp(19px,2.1vw,30px)}
 .row:first-of-type{border-top:0}
-.pill{border-radius:999px;padding:5px 12px;background:rgba(45,212,191,.14);color:var(--teal);font-weight:650;white-space:nowrap}
+.pill{border-radius:999px;padding:7px 16px;background:rgba(45,212,191,.14);color:var(--teal);font-weight:650;white-space:nowrap;font-size:.82em}
 .pill.off{background:rgba(148,163,184,.14);color:var(--mut)}
 .pill.warn{background:rgba(251,191,36,.14);color:var(--amber)}
-.span4{grid-column:span 4}.span8{grid-column:span 8}.span6{grid-column:span 6}
-button.toggle{min-height:56px;min-width:96px;border-radius:16px;border:1px solid var(--line);background:rgba(56,189,248,.10);color:var(--ink);font-size:17px;font-weight:700;padding:10px 18px;cursor:pointer}
+button.toggle{min-height:60px;min-width:150px;border-radius:20px;border:1px solid var(--line);background:rgba(56,189,248,.10);color:var(--ink);font-size:clamp(18px,2vw,26px);font-weight:700;padding:12px 26px;cursor:pointer}
+button.toggle:active{transform:scale(.97)}
 button.toggle.on{background:rgba(45,212,191,.22);color:var(--teal);border-color:rgba(45,212,191,.5)}
 button.toggle:disabled{opacity:.35;cursor:default}
-.bar{height:10px;border-radius:999px;background:rgba(148,184,255,.15);overflow:hidden;margin:6px 0 12px}
+.bar{height:14px;border-radius:999px;background:rgba(148,184,255,.15);overflow:hidden;margin:8px 0 16px}
 .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet))}
-.unavail{color:var(--amber);font-size:19px;line-height:1.5}
-footer{color:var(--mut);margin-top:18px;font-size:14px}
-@media(max-width:900px){.span4,.span8,.span6{grid-column:span 12}body{padding:18px}}
+.unavail{color:var(--amber);font-size:clamp(22px,2.6vw,36px);line-height:1.4;font-weight:700}
+#dots{position:fixed;left:0;right:0;bottom:3.2vh;display:flex;justify-content:center;gap:14px;z-index:5;pointer-events:none}
+.dot{width:13px;height:13px;border-radius:999px;background:rgba(147,161,184,.35);transition:all .35s ease}
+.dot.active{width:42px;background:var(--cyan)}
+#foot{position:fixed;left:5vw;bottom:2.6vh;color:var(--mut);font-size:14px;z-index:5}
+.edge{position:fixed;top:0;bottom:0;width:4vw;z-index:4;background:transparent;border:0;padding:0}
+#prev{left:0}#next{right:0}
+.echo{position:relative;border-radius:24px;overflow:hidden}
+.echo-bg{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(50px) brightness(.45) saturate(1.4)}
+.echo-in{position:relative;display:flex;gap:3.5vw;align-items:center;padding:1vh 1vw}
+.echo-art{width:min(52vh,34vw);height:min(52vh,34vw);object-fit:cover;border-radius:24px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.echo-meta{flex:1;min-width:0}
+.echo-title{font-size:clamp(44px,5.2vw,84px);font-weight:800;letter-spacing:-.03em;line-height:1.05}
+.echo-artist{color:var(--mut);font-size:clamp(22px,2.6vw,38px);margin:1.2vh 0 3vh}
+.echo-bar{height:12px}
+.echo-btns{display:flex;gap:22px;align-items:center;margin-top:3.5vh}
+button.ctl{width:88px;height:88px;border-radius:999px;border:1px solid var(--line);background:rgba(20,30,52,.65);color:var(--ink);font-size:36px;cursor:pointer}
+button.ctl:active{transform:scale(.95)}
+button.ctl.main{width:118px;height:118px;font-size:48px;background:rgba(56,189,248,.85);color:#04121f;border:0}
 body.night{filter:brightness(.5) sepia(.7) hue-rotate(-38deg) saturate(1.5)}
+@media(max-aspect-ratio:1/1){.home-grid{grid-template-columns:1fr}#clock{font-size:22vw}}
 </style></head><body><div id="shift">
-<header><div><div id="clock">--:--</div><div id="date"></div></div>
-<div class="badge">S22 Ultra · desk mode</div></header>
-<main class="grid" id="grid"><section class="card span12"><p class="mut">Loading live data…</p></section></main>
-<footer id="foot">Tailnet only · refreshes every 30s · pixel-shift each minute · red night mode 8 PM–5 AM</footer>
+<main id="deck"></main>
+<button class="edge" id="prev" aria-label="Previous card"></button>
+<button class="edge" id="next" aria-label="Next card"></button>
+<div id="dots"></div><div id="foot">Loading…</div>
 </div>
 <script>
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-function tick(){const n=new Date();
-document.getElementById('clock').textContent=n.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}).replace(/\s?[AP]M/i,'');
+const deck=document.getElementById('deck');
+let idx=0,total=6,lastTouch=Date.now();
+function go(i){idx=Math.max(0,Math.min(total-1,i));deck.scrollTo({left:idx*deck.clientWidth,behavior:'smooth'});paintDots();}
+function paintDots(){document.querySelectorAll('.dot').forEach((d,i)=>d.classList.toggle('active',i===idx));}
+deck.addEventListener('scroll',()=>{const i=Math.round(deck.scrollLeft/deck.clientWidth);if(i!==idx){idx=i;paintDots();}lastTouch=Date.now();},{passive:true});
+document.getElementById('prev').onclick=()=>go(idx-1);
+document.getElementById('next').onclick=()=>go(idx+1);
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')go(idx+1);if(e.key==='ArrowLeft')go(idx-1);});
+setInterval(()=>{if(Date.now()-lastTouch>180000&&idx!==0)go(0);},15000);
+function tick(){const n=new Date();const c=document.getElementById('clock');if(!c)return;
+c.textContent=n.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}).replace(/\s?[AP]M/i,'');
 document.getElementById('date').textContent=n.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'});
 const h=n.getHours();document.body.classList.toggle('night',h>=20||h<5);}
-tick();setInterval(tick,1000);
+setInterval(tick,1000);
 let s=0;setInterval(()=>{s=(s+1)%4;const x=[0,2,0,-2][s],y=[0,0,2,0][s];
 document.getElementById('shift').style.transform=`translate(${x}px,${y}px)`;},60000);
 const unavail=d=>`<p class="unavail">Unavailable</p><p class="mut">${esc(d.reason||'')}</p>`;
@@ -468,17 +593,16 @@ if(!d.events.length)return `<p class="mut">Nothing in the next 14 days.</p>`;
 return d.events.map(e=>{const t=new Date(e.start);
 const when=e.all_day?t.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+' · all day'
 :t.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+' · '+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
-return row(esc(e.title),`<span class="pill">${esc(when)}</span>`)+
-`<div class="mut" style="font-size:14px;margin-top:-6px">${esc(e.calendar)}</div>`;}).join('');}
+return row(esc(e.title),`<span class="pill">${esc(when)}</span>`);}).join('');}
 function toggleBtn(e){const dis=e.state==='unavailable'?'disabled':'';
 return `<button class="toggle ${e.state==='on'?'on':''}" ${dis} onclick="toggle('${esc(e.entity_id)}')">${esc(e.state)}</button>`;}
 function home(d){if(!d.available)return unavail(d);let h='';
 if(d.climate){const c=d.climate;
-h+=row(`Heater · ${esc(c.current_f??'—')}°F now`,`<span class="pill ${c.action==='heating'?'warn':'off'}">${esc(c.state)} → ${esc(c.target_f??'—')}° · ${esc(c.action||'')}</span>`);}
+h+=row(`Bedroom · ${esc(c.current_f??'—')}°F now`,`<span class="pill ${c.action==='heating'?'warn':'off'}">${esc(c.state)} → ${esc(c.target_f??'—')}° · ${esc(c.action||'')}</span>`);}
 if(d.heater_switch)h+=row('Heater plug',toggleBtn(d.heater_switch));
-const people=d.people.map(p=>`${esc(p.name)}: ${esc(p.state.replace('_',' '))}`).join(' · ');
-h+=row('Presence',`<span class="mut">${people||'—'}${d.occupancy?` · living room ${esc(d.occupancy)}`:''}</span>`);
 h+=d.lights.map(l=>row(esc(l.name),toggleBtn(l))).join('');
+const people=d.people.map(p=>`${esc(p.name)}: ${esc(p.state.replace('_',' '))}`).join(' · ');
+h+=row('Presence',`<span class="mut">${people||'—'}</span>`);
 return h;}
 function server(d){if(!d.available)return unavail(d);let h='';
 h+=row('CPU',`<span class="pill">${d.cpu_percent==null?'sampling…':d.cpu_percent+'%'} · load ${d.load1??'—'}</span>`);
@@ -490,9 +614,21 @@ h+=row('Tank',`<span class="mut">${d.tank_used_percent}% used · ${d.tank_free_t
 if(d.backup_age_hours!=null)h+=row('Last backup',`<span class="pill ${d.backup_age_hours>36?'warn':''}">${d.backup_age_hours}h ago</span>`);
 return h;}
 function media(d){if(!d.available)return unavail(d);
-const playing=d.media.filter(m=>m.state==='playing'||m.state==='paused');
-if(!playing.length)return `<div class="big" style="font-size:30px">Nothing playing</div><p class="mut">${d.media.map(m=>esc(m.name)+': '+esc(m.state)).join(' · ')||'No media players in Home Assistant.'}</p>`;
-return playing.map(m=>`<div class="big" style="font-size:30px">${esc(m.title||m.app||m.name)}</div><p class="mut">${esc([m.artist,m.app,m.state].filter(Boolean).join(' · '))}</p>`).join('');}
+if(!d.playing)return `<div class="big">Nothing playing</div><p class="mut">Weave has no playback yet.</p>`;
+const m=d.playing;const mm=s=>s==null?'':Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+const pct=m.duration_secs?Math.min(100,100*m.position_secs/m.duration_secs):0;
+const art=m.artwork_url?esc(m.artwork_url):'';
+let h='<div class="echo">';
+if(art)h+=`<div class="echo-bg" style="background-image:url('${art}')"></div>`;
+h+='<div class="echo-in">';
+if(art)h+=`<img class="echo-art" src="${art}" alt="">`;
+h+=`<div class="echo-meta"><div class="echo-title">${esc(m.title)}</div><div class="echo-artist">${esc([m.artist,m.album].filter(Boolean).join(' \u00b7 '))}</div>`;
+h+=`<div class="bar echo-bar"><i style="width:${pct}%"></i></div><div class="mut">${mm(m.position_secs)}${m.duration_secs?' / '+mm(m.duration_secs):''} \u00b7 ${m.is_playing?'playing':'paused'} on Weave</div>`;
+h+=`<div class="echo-btns"><button class="ctl" onclick="wcmd('prev')" aria-label="Previous">\u23ee</button><button class="ctl main" onclick="wcmd('${m.is_playing?'pause':'play'}')" aria-label="Play or pause">${m.is_playing?'\u23f8':'\u25b6'}</button><button class="ctl" onclick="wcmd('next')" aria-label="Next">\u23ed</button></div>`;
+h+='</div></div></div>';
+return h;}
+async function wcmd(c){try{await fetch('/api/weave/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});}catch(e){}
+setTimeout(load,800);}
 function jobs(d){if(!d.available)return unavail(d);
 let h=`<div class="big">${d.submitted} submitted</div><p class="mut">${d.tracked} tracked</p>`;
 h+=Object.entries(d.statuses).map(([k,v])=>row(esc(k),`<span class="pill">${v}</span>`)).join('');
@@ -500,15 +636,24 @@ h+=d.recent.map(r=>row(esc(r.company),`<span class="mut">${esc(r.date)}</span>`)
 return h;}
 async function toggle(id){try{await fetch('/api/ha/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entity_id:id})});}catch(e){}
 setTimeout(load,600);}
+const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="kicker">${kicker}</div><div class="panel">${inner}</div></section>`;
 async function load(){try{const d=await (await fetch('/api/data')).json();
-document.getElementById('grid').innerHTML=
-`<section class="card cyan span4"><h2>Weather</h2>${weather(d.weather)}</section>`+
-`<section class="card violet span8"><h2>Up next · Nextcloud</h2>${calendar(d.calendar)}</section>`+
-`<section class="card teal span6"><h2>Home</h2>${home(d.home)}</section>`+
-`<section class="card amber span6"><h2>Server</h2>${server(d.server)}</section>`+
-`<section class="card cyan span6"><h2>Now playing</h2>${media(d.home)}</section>`+
-`<section class="card violet span6"><h2>Job hunt</h2>${jobs(d.jobs)}</section>`;
-document.getElementById('foot').textContent='Updated '+new Date(d.generated_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'})+' · tailnet only · pixel-shift each minute · red night mode 8 PM–5 AM';
+const keep=idx;
+if(d.theme){const r=document.documentElement.style,t=d.theme;
+r.setProperty('--bg',t.bg);r.setProperty('--ink',t.fg);r.setProperty('--mut',t.muted);
+r.setProperty('--cyan',t.accent);r.setProperty('--violet',t.accent);r.setProperty('--teal',t.accent);
+r.setProperty('--red',t.red);r.setProperty('--card',t.bg+'cc');r.setProperty('--line',t.muted+'66');}
+deck.innerHTML=
+`<section class="slide cyan"><div class="home-grid"><div><div id="clock">--:--</div><div id="date"></div></div><div class="panel"><div class="kicker">Weather</div>${weather(d.weather)}</div></div></section>`+
+slide('violet','Up next · Nextcloud',calendar(d.calendar))+
+slide('teal','Bedroom',home(d.home))+
+slide('cyan','Now playing \u00b7 Weave',media(d.weave))+
+slide('amber','Server',server(d.server))+
+slide('violet','Job hunt',jobs(d.jobs));
+total=deck.children.length;
+document.getElementById('dots').innerHTML=Array.from({length:total},()=>'<span class="dot"></span>').join('');
+tick();deck.scrollLeft=keep*deck.clientWidth;idx=keep;paintDots();
+document.getElementById('foot').textContent='Updated '+new Date(d.generated_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · swipe for cards';
 }catch(e){document.getElementById('foot').textContent='Dashboard API unreachable — retrying…';}}
 load();setInterval(load,30000);
 </script></body></html>
@@ -534,11 +679,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/healthz":
             return self._send('{"ok":true}', "application/json")
         if self.path == "/api/data":
-            with ThreadPoolExecutor(max_workers=5) as pool:
+            with ThreadPoolExecutor(max_workers=7) as pool:
                 futs = {k: pool.submit(fn) for k, fn in (
                     ("weather", get_weather), ("calendar", get_calendar),
                     ("home", get_home), ("server", get_server),
-                    ("jobs", get_jobs))}
+                    ("jobs", get_jobs), ("weave", get_weave), ("theme", get_theme))}
                 data = {k: f.result() for k, f in futs.items()}
             data["generated_at"] = datetime.now(LOCAL_TZ).isoformat()
             return self._send(json.dumps(data), "application/json")
@@ -550,6 +695,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
         except Exception:
             payload = {}
+        if self.path == "/api/weave/command":
+            code, obj = weave_command(payload.get("command", ""))
+            return self._send(json.dumps(obj), "application/json", code)
         if self.path == "/api/ha/toggle":
             code, obj = ha_toggle(payload.get("entity_id", ""))
             return self._send(json.dumps(obj), "application/json", code)

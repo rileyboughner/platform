@@ -34,7 +34,10 @@ services:
       - "100.124.77.118:8104:8104"
     volumes:
       - /home/admin/.platform/containers/desk-dashboard/app.py:/app/app.py:ro
+      - /home/admin/.platform/containers/desk-dashboard/theme-state.json:/app/theme-state.json:ro
       - /mnt/tank/services/jobs:/data/jobs:ro
+      # Read-only Weave DB for now-playing (playback_state); no credentials.
+      - /mnt/tank/services/weave:/data/weave:ro
       # Read-only mount; app only GETs /containers/json for the count.
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # Read-only k3s kubeconfig: Prometheus via k8s API service proxy
@@ -42,6 +45,9 @@ services:
       - /etc/rancher/k3s/k3s.yaml:/kube/k3s.yaml:ro
     networks:
       - proxy_net
+      - docker_default
 networks:
   proxy_net:
+    external: true
+  docker_default:
     external: true
