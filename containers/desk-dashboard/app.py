@@ -43,7 +43,7 @@ WEAVE_SECRET = os.environ.get("WEAVE_INTERNAL_SECRET", "")
 THEME_HUB = os.environ.get("THEME_HUB_URL", "http://100.124.77.118:8765").rstrip("/")
 # Host firewall blocks container->host hub access, so a host user timer
 # (desk-dashboard-theme-sync) mirrors hub /state into this file every 30s.
-THEME_FILE = os.environ.get("THEME_FILE", "/app/theme/theme-state.json")
+THEME_FILE = os.environ.get("THEME_FILE", "/app/theme-state.json")
 NC_USER = os.environ.get("NEXTCLOUD_USER", "").strip()
 NC_PASS = os.environ.get("NEXTCLOUD_APP_PASSWORD", "").strip()
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ", "America/New_York"))
@@ -331,6 +331,7 @@ def _dav(method, url, body):
 
 
 def _parse_ics(text, cal_name):
+    text = text.replace("&#13;", "").replace("&#10;", "\n")
     text = re.sub(r"\r?\n[ \t]", "", text)  # unfold
     events = []
     for block in re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", text, re.S):
@@ -340,7 +341,8 @@ def _parse_ics(text, cal_name):
                 continue
             key, value = line.split(":", 1)
             props[key.strip().upper()] = value.strip()
-        raw_start = next((v for k, v in props.items() if k.startswith("DTSTART")), None)
+        start_key = next((k for k in props if k.startswith("DTSTART")), None)
+        raw_start = props.get(start_key) if start_key else None
         if not raw_start:
             continue
         title = props.get("SUMMARY", "(untitled)").replace("\\,", ",").replace("\\n", " ")
@@ -348,8 +350,8 @@ def _parse_ics(text, cal_name):
         try:
             if all_day:
                 start = datetime.strptime(raw_start, "%Y%m%d").replace(tzinfo=LOCAL_TZ)
-            elif raw_start.endswith("Z"):
-                start = datetime.strptime(raw_start, "%Y%m%dT%H%M%SZ").replace(
+            elif raw_start.endswith("Z") or "TZID=UTC" in (start_key or ""):
+                start = datetime.strptime(raw_start.rstrip("Z"), "%Y%m%dT%H%M%S").replace(
                     tzinfo=timezone.utc).astimezone(LOCAL_TZ)
             else:
                 start = datetime.strptime(raw_start[:15], "%Y%m%dT%H%M%S").replace(
@@ -411,6 +413,59 @@ def get_calendar():
     return cached("calendar", 300, fetch)
 
 
+
+
+def get_tasks():
+    """Open Nextcloud Tasks (VTODO) via CalDAV, same app password."""
+    def fetch():
+        if not NC_USER or not NC_PASS:
+            return unavailable("Nextcloud credentials not configured")
+        body = ('<?xml version="1.0"?>'
+                '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+                "<d:prop><c:calendar-data/></d:prop>"
+                '<c:filter><c:comp-filter name="VCALENDAR">'
+                '<c:comp-filter name="VTODO">'
+                '<c:prop-filter name="COMPLETED"><c:is-not-defined/></c:prop-filter>'
+                "</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>")
+        tasks = []
+        try:
+            for cal in ("Tasks",):
+                resp = _dav("REPORT", f"{NC_URL}/remote.php/dav/calendars/{NC_USER}/{cal}/", body)
+                resp = resp.replace("&#13;", "")
+                for block in re.findall(r"BEGIN:VTODO(.*?)END:VTODO", resp, re.S):
+                    props = {}
+                    for line in re.sub(r"\r?\n[ \t]", "", block).splitlines():
+                        if ":" in line:
+                            k, v = line.split(":", 1)
+                            props[k.strip().upper()] = v.strip()
+                    if props.get("STATUS", "").upper() == "COMPLETED":
+                        continue
+                    due = None
+                    raw = next((v for k, v in props.items() if k.startswith("DUE")), None)
+                    if raw:
+                        try:
+                            if re.fullmatch(r"\d{8}", raw):
+                                due = datetime.strptime(raw, "%Y%m%d").replace(tzinfo=LOCAL_TZ)
+                            elif raw.endswith("Z"):
+                                due = datetime.strptime(raw.rstrip("Z"), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ)
+                            else:
+                                due = datetime.strptime(raw[:15], "%Y%m%dT%H%M%S").replace(tzinfo=LOCAL_TZ)
+                        except ValueError:
+                            due = None
+                    href = None
+                    tasks.append({"title": props.get("SUMMARY", "(untitled)").replace("\\,", ","),
+                                  "due": due.isoformat() if due else None,
+                                  "priority": props.get("PRIORITY"),
+                                  "_sort": due.timestamp() if due else 9e18})
+        except urllib.error.HTTPError as e:
+            return unavailable(f"Nextcloud CalDAV returned HTTP {e.code}")
+        except Exception as e:
+            return unavailable(f"Nextcloud CalDAV unreachable ({type(e).__name__})")
+        tasks.sort(key=lambda t: t["_sort"])
+        for t in tasks:
+            t.pop("_sort", None)
+        return {"available": True, "tasks": tasks[:12], "total": len(tasks)}
+    return cached("tasks", 120, fetch)
 
 # ------------------------------------------------------------------- weave
 def get_weave():
@@ -629,11 +684,12 @@ h+='</div></div></div>';
 return h;}
 async function wcmd(c){try{await fetch('/api/weave/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});}catch(e){}
 setTimeout(load,800);}
-function jobs(d){if(!d.available)return unavail(d);
-let h=`<div class="big">${d.submitted} submitted</div><p class="mut">${d.tracked} tracked</p>`;
-h+=Object.entries(d.statuses).map(([k,v])=>row(esc(k),`<span class="pill">${v}</span>`)).join('');
-h+=d.recent.map(r=>row(esc(r.company),`<span class="mut">${esc(r.date)}</span>`)).join('');
-return h;}
+function tasks(d){if(!d.available)return unavail(d);
+if(!d.tasks.length)return `<div class="big">All clear</div><p class="mut">No open tasks in Nextcloud Tasks.</p>`;
+return d.tasks.map(t=>{const due=t.due?new Date(t.due):null;
+const when=due?due.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):'no due date';
+const over=due&&due<new Date();
+return row(esc(t.title),`<span class="pill ${over?'warn':'off'}">${esc(when)}</span>`);}).join('');}
 async function toggle(id){try{await fetch('/api/ha/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entity_id:id})});}catch(e){}
 setTimeout(load,600);}
 const slide=(cls,kicker,inner)=>`<section class="slide ${cls}"><div class="kicker">${kicker}</div><div class="panel">${inner}</div></section>`;
@@ -645,11 +701,11 @@ r.setProperty('--cyan',t.accent);r.setProperty('--violet',t.accent);r.setPropert
 r.setProperty('--red',t.red);r.setProperty('--card',t.bg+'cc');r.setProperty('--line',t.muted+'66');}
 deck.innerHTML=
 `<section class="slide cyan"><div class="home-grid"><div><div id="clock">--:--</div><div id="date"></div></div><div class="panel"><div class="kicker">Weather</div>${weather(d.weather)}</div></div></section>`+
-slide('violet','Up next · Nextcloud',calendar(d.calendar))+
 slide('teal','Bedroom',home(d.home))+
 slide('cyan','Now playing \u00b7 Weave',media(d.weave))+
-slide('amber','Server',server(d.server))+
-slide('violet','Job hunt',jobs(d.jobs));
+slide('violet','Up next \u00b7 Nextcloud',calendar(d.calendar))+
+slide('amber','Tasks',tasks(d.tasks))+
+slide('violet','Server',server(d.server));
 total=deck.children.length;
 document.getElementById('dots').innerHTML=Array.from({length:total},()=>'<span class="dot"></span>').join('');
 tick();deck.scrollLeft=keep*deck.clientWidth;idx=keep;paintDots();
@@ -679,11 +735,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/healthz":
             return self._send('{"ok":true}', "application/json")
         if self.path == "/api/data":
-            with ThreadPoolExecutor(max_workers=7) as pool:
+            with ThreadPoolExecutor(max_workers=8) as pool:
                 futs = {k: pool.submit(fn) for k, fn in (
                     ("weather", get_weather), ("calendar", get_calendar),
                     ("home", get_home), ("server", get_server),
-                    ("jobs", get_jobs), ("weave", get_weave), ("theme", get_theme))}
+                    ("jobs", get_jobs), ("weave", get_weave), ("theme", get_theme), ("tasks", get_tasks))}
                 data = {k: f.result() for k, f in futs.items()}
             data["generated_at"] = datetime.now(LOCAL_TZ).isoformat()
             return self._send(json.dumps(data), "application/json")
