@@ -69,3 +69,25 @@ see their respective READMEs.
 
 See `docs/architecture.md` for the fuller picture (device inventory,
 identity/SSO scope, network model).
+
+## Dec 18, 2026 changes
+
+- Boner launcher v0.25.1: shortcut pinning support
+  (ACTION_CONFIRM_PIN_SHORTCUT + legacy INSTALL_SHORTCUT) so Chrome
+  shows PWA Install while Boner is HOME; pinned shortcuts merge into
+  app list. Encrypted prefs that fail to decrypt (restored data under
+  old Keystore key) are wiped and recreated instead of crash-looping.
+  New stable signing keystore ~/.launcher-keystore/launcher-2026.jks,
+  credentials in ~/.gradle/gradle.properties (600).
+- Pixel ADB auto-connect: pixel-adb-reconnect systemd user timer
+  (2 min) scans Pixel tailnet IP ports like the S22 timer; pairing
+  persists, flip wireless debugging once after reboot/toggle.
+  Wireless debugging toggle itself requires Wi-Fi (Android rule);
+  connection then works over Tailscale/mobile data.
+- Desk dashboard UI: seamless cards (no background panel), glass
+  transparent controls like Now Playing, no top-left labels, cleaner
+  clock (day/date/time/forecast/next event, no highs/lows/wind),
+  top+bottom list fade, ambient background fixed (stacked gradient
+  banding + poster bleed), Now Playing/Watch backgrounds match other
+  cards (no album/cover colors), handoff popup 12s timer bar
+  auto-dismiss with no Dismiss button.
