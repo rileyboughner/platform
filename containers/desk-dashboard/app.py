@@ -60,7 +60,11 @@ REEL_USERS = tuple(u.strip() for u in os.environ.get(
 THEME_HUB = os.environ.get("THEME_HUB_URL", "http://100.124.77.118:8765").rstrip("/")
 # Host firewall blocks container->host hub access, so a host user timer
 # (desk-dashboard-theme-sync) mirrors hub /state into this file every 30s.
-THEME_FILE = os.environ.get("THEME_FILE", "/app/theme-state.json")
+# Compose mounts the desk-dashboard dir at /app/theme (theme-sync timer
+# writes theme-state.json there); the old /app/theme-state.json default
+# missed it and fell back to the firewalled hub with a 5s timeout on
+# every 20s cache expiry, making /api/data take ~5s.
+THEME_FILE = os.environ.get("THEME_FILE", "/app/theme/theme-state.json")
 NC_USER = os.environ.get("NEXTCLOUD_USER", "").strip()
 NC_PASS = os.environ.get("NEXTCLOUD_APP_PASSWORD", "").strip()
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ", "America/New_York"))
@@ -1146,7 +1150,7 @@ def get_theme():
                 key = json.load(f).get("theme")
         except Exception:
             try:
-                key = http_json(f"{THEME_HUB}/state", timeout=5).get("theme")
+                key = http_json(f"{THEME_HUB}/state", timeout=2).get("theme")
             except Exception:
                 pass
         if key not in THEMES:
