@@ -611,7 +611,8 @@ function paintUsers() {
 function paintNewApps() {
   const wrap = document.getElementById("u-new-apps");
   wrap.innerHTML =
-    `<button type="button" class="uchip${newAdmin ? " on" : ""}" data-newadmin="1">admin</button>` +
+    `<span class="newadmin"><span class="adminlab">Admin</span>` +
+    `<button type="button" class="switch${newAdmin ? " on" : ""}" data-newadmin="1" aria-label="Toggle admin for new user"><i></i></button></span>` +
     FLEET.map((a) =>
       `<button type="button" class="uchip${newApps.has(a) ? " on" : ""}" data-newapp="${a}">${a}</button>`).join("");
   wrap.querySelector("[data-newadmin]").addEventListener("click", () => { newAdmin = !newAdmin; paintNewApps(); });

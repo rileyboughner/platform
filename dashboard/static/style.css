@@ -525,7 +525,7 @@ body {
   font-size: 17px; font-weight: 750; flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis;
 }
-.urow .adminlab { color: var(--color-semantic-text-muted); font-size: 13px; font-weight: 650; }
+.adminlab { color: var(--color-semantic-text-muted); font-size: 13px; font-weight: 650; }
 .uchips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .uchip {
   border-radius: var(--radius-pill); border: 1px solid var(--glass-border);
@@ -553,3 +553,5 @@ body {
   cursor: pointer; font-family: var(--font-family-sans);
 }
 #u-msg { color: var(--color-semantic-warning); font-size: 14px; min-height: 18px; margin-top: 8px; }
+
+.newadmin { display: inline-flex; align-items: center; gap: 10px; margin-right: 6px; }

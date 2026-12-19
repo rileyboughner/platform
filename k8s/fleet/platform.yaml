@@ -42,6 +42,9 @@ spec:
             failureThreshold: 3
           volumeMounts:
             - {name: server-py, mountPath: /app/server.py, readOnly: true}
+            - {name: static-index, mountPath: /app/static/index.html, readOnly: true}
+            - {name: static-app, mountPath: /app/static/app.js, readOnly: true}
+            - {name: static-style, mountPath: /app/static/style.css, readOnly: true}
             - {name: settings, mountPath: /app/settings}
             - {name: docker-sock, mountPath: /var/run/docker.sock, readOnly: true}
             - {name: kubeconfig, mountPath: /kube/k3s.yaml, readOnly: true}
@@ -53,6 +56,12 @@ spec:
       volumes:
         - name: server-py
           hostPath: {path: /home/admin/.platform/dashboard/server.py, type: File}
+        - name: static-index
+          hostPath: {path: /home/admin/.platform/dashboard/static/index.html, type: File}
+        - name: static-app
+          hostPath: {path: /home/admin/.platform/dashboard/static/app.js, type: File}
+        - name: static-style
+          hostPath: {path: /home/admin/.platform/dashboard/static/style.css, type: File}
         - name: settings
           hostPath: {path: /home/admin/.platform/containers/desk-dashboard/settings, type: Directory}
         - name: docker-sock
