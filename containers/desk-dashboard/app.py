@@ -1624,6 +1624,7 @@ button{font-family:var(--font)}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);overflow:hidden}
 #shift{height:100%;transition:transform 2s ease}
+html,body{overscroll-behavior:none}
 #deck{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 #deck::-webkit-scrollbar{display:none}
 .slide{position:relative;overflow:hidden;isolation:isolate;flex:0 0 100vw;width:100vw;height:100%;scroll-snap-align:start;scroll-snap-stop:always;padding:2vh 4vw 6vh;display:flex;flex-direction:column;justify-content:center}
@@ -1830,8 +1831,8 @@ const player={open:false,mediaType:null,id:null,title:'',duration:0,offset:0,mod
 function go(i){idx=Math.max(0,Math.min(total-1,i));deck.scrollTo({left:idx*deck.clientWidth,behavior:'smooth'});paintDots();}
 function paintDots(){document.querySelectorAll('.dot').forEach((d,i)=>{d.classList.toggle('active',i===idx);d.classList.toggle('alert',i===3&&watchAlert&&i!==idx);});}
 deck.addEventListener('scroll',()=>{const i=Math.round(deck.scrollLeft/deck.clientWidth);if(i!==idx){idx=i;paintDots();}lastTouch=Date.now();},{passive:true});
-document.getElementById('prev').onclick=()=>go(idx-1);
-document.getElementById('next').onclick=()=>go(idx+1);
+document.getElementById('prev').onclick=()=>{buzzDash(10);go(idx-1)};
+document.getElementById('next').onclick=()=>{buzzDash(10);go(idx+1)};
 document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')go(idx+1);if(e.key==='ArrowLeft')go(idx-1);});
 setInterval(()=>{if(!player.open&&PSET.auto_return_mins>0&&Date.now()-lastTouch>PSET.auto_return_mins*60000&&idx!==0)go(0);},15000);
 function tick(){const n=new Date();const c=document.getElementById('clock');if(!c)return;
@@ -2159,7 +2160,7 @@ let toastTimer=null;
 function showToast(html){const t=document.getElementById('toast');t.innerHTML=html;t.classList.add('show');
 clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),6000);}
 async function completeTask(btn){const uid=btn.dataset.uid,title=btn.dataset.title;const item=btn.closest('.item');
-if(!uid||item.classList.contains('done'))return;btn.disabled=true;item.classList.add('done');
+if(!uid||item.classList.contains('done'))return;btn.disabled=true;item.classList.add('done');buzzDash(15);
 setTimeout(()=>item.classList.add('gone'),480);
 window._lastDoneUid=uid;showToast(`<span>Completed \u201c${esc(title)}\u201d</span><button onclick="undoTask(window._lastDoneUid)">Undo</button>`);
 try{const r=await fetch('/api/tasks/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})});
@@ -2209,6 +2210,29 @@ tick();npSig='';npRender(d.weave);deck.querySelectorAll('.list').forEach((l,i)=>
 
 }catch(e){deck.innerHTML='<section class="slide"><div class="big">Error</div><p class="mut">'+esc(e.message)+'</p></section>';}}
 
+/* Gestures: card swipe is the native scroll-snap deck and stays
+   untouched (a task-row swipe would steal it, so tasks keep their
+   check button + undo toast). Added on top: a haptic tick when a
+   swipe lands on a new card, and pull-down anywhere off the controls
+   to refresh data now instead of waiting for the 30s poll. Passive
+   listeners only — nothing here can block deck or list scrolling. */
+function buzzDash(ms){try{if(navigator.vibrate)navigator.vibrate(ms)}catch(e){}}
+let _gStart=null;
+document.addEventListener('touchstart',e=>{
+if(e.touches.length!==1||player.open){_gStart=null;return}
+const t=e.target;
+if(!t.closest||t.closest('button,a,input,#handoff,#player')){_gStart=null;return}
+const list=t.closest('.list');
+_gStart={x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now(),idx:idx,
+inList:!!list,listTop:list?list.scrollTop:0};
+},{passive:true});
+document.addEventListener('touchend',e=>{
+const g=_gStart;_gStart=null;if(!g||player.open)return;
+const p=e.changedTouches[0],dx=p.clientX-g.x,dy=p.clientY-g.y;
+setTimeout(()=>{if(idx!==g.idx)buzzDash(10)},380);
+if(dy>90&&Math.abs(dx)<50&&Date.now()-g.t<900&&(!g.inList||g.listTop<=0)){
+buzzDash(15);showToast('<span>Refreshing…</span>');load();pollWatch();}
+},{passive:true});
 // native nested scrolling: browser direction-locks list (pan-y) vs deck (pan-x)
 load();pollWatch();pollNP();setInterval(load,30000);setInterval(pollNP,1000);setInterval(npTick,500);setInterval(pollWatch,800);
 </script></body></html>
