@@ -15,7 +15,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: weave-server
-          image: docker.io/library/weave-server:20261218-loom
+          image: docker.io/library/weave-server:20261218-loomfix
           imagePullPolicy: Never
           envFrom:
             - secretRef: {name: weave-env}
