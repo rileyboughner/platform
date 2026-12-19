@@ -35,3 +35,5 @@ sync reel-env      reel-reel-server-1
 sync platform-env  dashboard
 sync_env_file dashboard-env \
   "$HOME/.platform/containers/desk-dashboard/.env"
+sync_env_file photos-env \
+  "$HOME/projects/photos/docker/.env"
