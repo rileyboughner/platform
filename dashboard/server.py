@@ -113,7 +113,7 @@ GROUPS = {
     "Home": ["homeassistant", "frigate"],
     "Apps": [
         "beast", "class", "dashboard", "desk-dashboard", "goals", "gitea", "minecraft", "mc-ondemand", "practice",
-        "docker-weave-web-1", "docker-weave-server-1", "homer",
+        "docker-weave-web-1", "docker-weave-server-1",
         "weave-web", "weave-server", "platform", "dashboard", "beast", "practice",
     ],
     "Network & Auth": [

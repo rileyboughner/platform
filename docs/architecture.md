@@ -60,7 +60,6 @@ Authentik (`auth.rileyboughner.dev`) fronts:
 
 - Grafana
 - Seerr
-- Homer
 - the future cross-device dashboard
 
 Authentik does **not** front Jellyfin, Home Assistant, or Immich (each
@@ -79,7 +78,7 @@ stays local-only rather than behind Authentik SSO.
 - **Cloudflare Tunnel** — exposes the public-facing services on
   `rileyboughner.dev`.
 - Everything LAN-only today (arr-stack UIs, qBittorrent, Prowlarr,
-  Grafana's raw NodePort, Homer) stays LAN-only — no reason to expose
+  Grafana's raw NodePort) stays LAN-only — no reason to expose
   indexer/torrent UIs to the internet for a one-person setup.
 
 `virtualpicklenetwork.com` is being retired, not renewed; it is not a

@@ -1,14 +1,14 @@
 # Kubernetes (k3s) services
 
 Most services on this server run as Docker Compose stacks (see
-`../docker/`). Four workloads live in the single-node k3s cluster instead.
+`../docker/`). Three workloads live in the single-node k3s cluster instead.
 That split is historical, not principled: these were set up in k3s at
 various points and work, so they stay (Riley, 2026-12-17: keep k3s, commit
 the definitions). Nothing new should land here without a reason Docker
 Compose can't cover.
 
 Definitions extracted from the live cluster 2026-12-17 (server audit
-Phase 5). Before that, authentik and homer had no definition in git at
+Phase 5). Before that, authentik had no definition in git at
 all and monitoring's values file was a stub.
 
 | Workload | Namespace | How it's defined | Exposure |
@@ -16,7 +16,6 @@ all and monitoring's values file was a stub.
 | authentik (SSO for Grafana etc.) | `authentik` | Helm chart `authentik` **2026.11.1** (appVersion 2026.11.1), release rev 3; `authentik/values.yaml` | NodePort 30900 (http) / 30443 (https) |
 | monitoring (Prometheus, Grafana, Alertmanager, node-exporter, kube-state-metrics) | `monitoring` | Helm chart `kube-prometheus-stack` **92.3.1** (appVersion v0.94.1), release rev 8; `monitoring/values.yaml` + `grafana-nodeport.yaml` + dashboard JSON | Grafana NodePort 30300 |
 | jellyfin | `jellyfin` | Raw manifests in `jellyfin/` (Deployment+Service, manual PV/PVC: config `/mnt/tank/config/jellyfin`, media `/mnt/tank/media` ro) | NodePort 30960 |
-| homer | `default` | Raw manifests in `homer/` (Deployment+Service+Ingress, local-path PVC `homer-config` 1Gi mounted at `/www/assets`) | NodePort 31123 |
 
 Notes:
 
@@ -26,11 +25,7 @@ Notes:
   `--set` or a local uncommitted values file. Never commit them.
 - Images: authentik `ghcr.io/goauthentik/server:2026.11.1`, postgres
   `17.11-bookworm` (Bitnami postgresql subchart 18.8.17); Grafana pinned
-  via values to `13.4.0-distroless`; jellyfin `jellyfin/jellyfin:latest`
-  and homer `b4bz/homer` (untagged) float.
-- homer's Ingress asks for ingressClass `nginx`, which has no controller
-  in this cluster (k3s ships traefik). It is inert; homer is reached via
-  its NodePort. Kept verbatim from live state.
+  via values to `13.4.0-distroless`; jellyfin `jellyfin/jellyfin:latest` floats.
 - Prometheus scrapes cAdvisor on the host (`192.168.1.2:8081`, Docker) —
   see `additionalScrapeConfigs` in `monitoring/values.yaml`.
 - Grafana auth is Authentik OIDC (`auth.generic_oauth` in values);
@@ -54,9 +49,8 @@ helm install monitoring prometheus-community/kube-prometheus-stack \
   -n monitoring --create-namespace --version 92.3.1 -f monitoring/values.yaml
 kubectl apply -f monitoring/grafana-nodeport.yaml
 
-# jellyfin + homer (raw manifests; jellyfin PVs point at /mnt/tank paths)
+# jellyfin (raw manifests; PVs point at /mnt/tank paths)
 kubectl apply -f jellyfin/
-kubectl apply -f homer/
 ```
 
 Caveat (2026-12-17): the server's Helm CLI is v4.3.2 and currently fails
@@ -66,8 +60,10 @@ extracted by decoding the `sh.helm.release.v1.*` release secrets. A
 rebuild/upgrade may need a Helm v3 binary until that's sorted.
 
 State that is NOT in these definitions: authentik's postgres data
-(local-path PVC), Grafana/Prometheus data, homer config assets
-(local-path PVC), jellyfin config (`/mnt/tank/config/jellyfin`).
+(local-path PVC), Grafana/Prometheus data, jellyfin config
+(`/mnt/tank/config/jellyfin`). Homer was removed 2026-12-18;
+its final config backup is at `~/backups/homer-final-20261218/`
+on the server.
 Back those up separately; the manifests alone don't recreate the data.
 
 ## Alerting (2026-12-17, audit Item 1)
