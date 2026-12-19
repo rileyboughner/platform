@@ -393,6 +393,8 @@ button:active{transform:scale(.98)}
 .small{font-size:13px;color:var(--muted)}
 .editlink{color:var(--accent);font-size:13px;cursor:pointer;background:none;border:0;padding:4px 0;min-height:0}
 footer{text-align:center;color:var(--muted);font-size:13px;padding:20px}
+body{overscroll-behavior-y:contain}
+main{touch-action:pan-y}
 .bottomnav{display:none}
 @media(max-width:640px){
   header.topbar{padding-left:1rem;padding-right:1rem;gap:1rem}
@@ -583,6 +585,197 @@ function authScreen(){
   $("#go").onclick=go;
   $("#pw").addEventListener("keydown",e=>{if(e.key==="Enter")go();});
 }
+/* Mobile gestures, touch only (mouse/desktop unchanged): swipe between
+   views, swipe actions on list rows, pull-to-refresh at the top.
+   Vertical scrolling wins unless the gesture locks horizontal; inputs,
+   standalone buttons/links, modals, charts and horizontal scrollers
+   are never claimed. Config: {enabled(), enabledFor(target),
+   rowFor(target), rowAction(row,dir), navAction(dir),
+   pull:{allowed(),run()}, mainEl(), ignore, accent, accentInk,
+   setRowX(row,x), releaseRow(row)} — dir is 1 (right) or -1 (left);
+   rowAction/navAction return {label, danger?, run()} or null. */
+function fleetGestures(CFG) {
+  "use strict";
+  var REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var pill = document.createElement("div");
+  pill.setAttribute("aria-hidden", "true");
+  pill.style.cssText =
+    "position:fixed;left:50%;z-index:9999;pointer-events:none;opacity:0;" +
+    "transform:translate(-50%,8px) scale(.94);padding:9px 16px;border-radius:999px;" +
+    "background:rgba(20,20,22,.92);color:#fff;border:1px solid rgba(255,255,255,.22);" +
+    "font:600 14px system-ui,-apple-system,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.45);" +
+    "white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis;" +
+    (REDUCED ? "" : "transition:opacity .15s,transform .15s,background .15s,color .15s;");
+  document.body.appendChild(pill);
+  function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+  function showPill(text, armed, danger, top) {
+    pill.textContent = text;
+    pill.style.top = top ? "calc(14px + env(safe-area-inset-top))" : "auto";
+    pill.style.bottom = top ? "auto" : "calc(84px + env(safe-area-inset-bottom))";
+    pill.style.opacity = "1";
+    pill.style.transform = "translate(-50%,0) scale(" + (armed ? 1.05 : 1) + ")";
+    pill.style.background = armed
+      ? (danger ? "#b3261e" : (CFG.accent || "var(--accent,#1ed760)"))
+      : "rgba(20,20,22,.92)";
+    pill.style.color = armed && !danger ? (CFG.accentInk || "var(--accent-ink,#000)") : "#fff";
+  }
+  function hidePill() {
+    pill.style.opacity = "0";
+    pill.style.transform = "translate(-50%,8px) scale(.94)";
+  }
+  function setT(el, x, y) {
+    if (!el) return;
+    el.style.transition = "none";
+    el.style.transform = (x || y) ? "translate(" + x + "px," + y + "px)" : "";
+  }
+  function releaseT(el) {
+    if (!el) return;
+    if (REDUCED) { el.style.transform = ""; el.style.transition = ""; return; }
+    el.style.transition = "transform .22s cubic-bezier(.2,.8,.25,1)";
+    el.style.transform = "";
+    setTimeout(function () { el.style.transition = ""; }, 240);
+  }
+  function rowX(row, x) { if (CFG.setRowX) CFG.setRowX(row, x); else setT(row, x, 0); }
+  function rowRelease(row) { if (CFG.releaseRow) CFG.releaseRow(row); else releaseT(row); }
+
+  var G = null, suppressClickUntil = 0;
+  document.addEventListener("click", function (e) {
+    if (Date.now() < suppressClickUntil) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+
+  function inHScroller(t) {
+    for (var el = t; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 4) {
+        var ox = getComputedStyle(el).overflowX;
+        if (ox === "auto" || ox === "scroll") return true;
+      }
+    }
+    return false;
+  }
+  function resolve(dir) {
+    if (!G) return null;
+    if (dir === 0) {
+      return CFG.pull && CFG.pull.allowed()
+        ? { kind: "pull", label: "Release to refresh", run: CFG.pull.run } : null;
+    }
+    if (G.row && CFG.rowAction) {
+      var a = CFG.rowAction(G.row, dir);
+      if (a) return { kind: "row", label: a.label, danger: !!a.danger, run: a.run };
+    }
+    if (CFG.navAction) {
+      var n = CFG.navAction(dir);
+      if (n) return { kind: "nav", label: n.label, run: n.run };
+    }
+    return null;
+  }
+  function cleanup(execute) {
+    var g = G; G = null;
+    hidePill();
+    if (!g) return;
+    if (g.row) rowRelease(g.row);
+    releaseT(g.main);
+    if (g.moved) suppressClickUntil = Date.now() + 400;
+    if (execute && g.action) { buzz(15); g.action.run(); }
+  }
+  document.addEventListener("touchstart", function (e) {
+    if (G || e.touches.length !== 1) { if (e.touches.length > 1) cleanup(false); return; }
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (CFG.enabled && !CFG.enabled()) return;
+    if (CFG.enabledFor && !CFG.enabledFor(t)) return;
+    if (t.closest("input,select,textarea,[contenteditable='true'],[data-no-gesture],svg,canvas")) return;
+    if (CFG.ignore && t.closest(CFG.ignore)) return;
+    if (inHScroller(t)) return;
+    var row = CFG.rowFor ? CFG.rowFor(t) : null;
+    var ctl = t.closest("button,a,[role='button']");
+    if (ctl && !(row && (ctl === row || row.contains(ctl)))) return;
+    var p = e.touches[0];
+    G = { x0: p.clientX, y0: p.clientY, t0: Date.now(), row: row,
+          main: CFG.mainEl ? CFG.mainEl() : null,
+          axis: null, action: null, armed: false, moved: false, dx: 0, dy: 0 };
+  }, { passive: true });
+
+  document.addEventListener("touchmove", function (e) {
+    if (!G || e.touches.length !== 1) return;
+    var p = e.touches[0], dx = p.clientX - G.x0, dy = p.clientY - G.y0;
+    G.dx = dx; G.dy = dy;
+    if (!G.axis) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.35) G.axis = "h";
+      else if (dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.35 &&
+               window.scrollY <= 0 && CFG.pull && CFG.pull.allowed()) G.axis = "pull";
+      else { G.axis = "v"; return; } /* vertical scroll: never claim */
+    }
+    if (G.axis === "v") return;
+    e.preventDefault();
+    G.moved = true;
+    if (G.axis === "pull") {
+      G.action = resolve(0);
+      var damped = Math.min(dy * 0.55, 110);
+      setT(G.main, 0, damped);
+      var wasArmed = G.armed;
+      G.armed = dy >= 76 && !!G.action;
+      if (G.armed && !wasArmed) buzz(8);
+      showPill((G.armed ? "↓ " : "↓ Pull to refresh"), G.armed, false, true);
+      if (G.armed) pill.textContent = "↓ Release to refresh";
+      return;
+    }
+    var dir = dx > 0 ? 1 : -1;
+    G.action = resolve(dir);
+    var cap = G.action && G.action.kind === "row" ? 110 : 56;
+    var follow = Math.max(-cap, Math.min(cap, G.action && G.action.kind === "row" ? dx : dx * 0.35));
+    if (G.row && G.action && G.action.kind === "row") { rowX(G.row, follow); setT(G.main, 0, 0); }
+    else { if (G.row) rowX(G.row, 0); setT(G.main, follow, 0); }
+    var thr = G.action && G.action.kind === "row" ? 64 : 72;
+    var armed = !!G.action && Math.abs(dx) >= thr;
+    if (armed && !G.armed) buzz(8);
+    G.armed = armed;
+    if (G.action) showPill((dir > 0 ? "→ " : "← ") + G.action.label, armed, G.action.danger, false);
+    else hidePill();
+  }, { passive: false });
+
+  function end(e) {
+    if (!G) return;
+    if (G.axis === "h" || G.axis === "pull") {
+      var dist = G.axis === "pull" ? G.dy : Math.abs(G.dx);
+      var vel = dist / Math.max(1, Date.now() - G.t0);
+      var flick = G.axis === "h" && dist >= 38 && vel > 0.55;
+      cleanup(!!G.action && (G.armed || flick));
+    } else cleanup(false);
+  }
+  document.addEventListener("touchend", end, { passive: true });
+  document.addEventListener("touchcancel", function () { cleanup(false); }, { passive: true });
+}
+/* Goals gestures: swipe between sections, swipe right on a milestone or
+   book to check it off, swipe left on a run/application to delete it
+   (the existing confirm dialog still gates the delete), pull to refresh. */
+fleetGestures({
+  enabled:()=>!!S&&!document.querySelector("#pmenu:not([hidden])"),
+  ignore:"header.topbar,.bottomnav",
+  mainEl:()=>document.querySelector("main"),
+  rowFor:t=>t.closest(".ms li,.book,.runrow"),
+  rowAction:(row,dir)=>{
+    if(row.matches(".ms li,.book")){
+      if(dir<0)return null; /* left = next section */
+      return{label:row.classList.contains("done")?"Mark not done":"Done",run:()=>row.click()};
+    }
+    if(dir>0)return null; /* right = previous section */
+    const del=row.querySelector(".del");
+    return del?{label:"Delete",danger:true,run:()=>del.click()}:null;
+  },
+  navAction:dir=>{
+    const y=scrollY+120;let cur=0;
+    NAV.forEach(([id],i)=>{const el=document.getElementById(id);if(el&&el.offsetTop<=y)cur=i;});
+    const next=cur-dir; /* swipe left advances, swipe right goes back */
+    if(next<0||next>=NAV.length)return null;
+    const[id,label]=NAV[next];
+    return{label,run:()=>{
+      document.getElementById(id).scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
+      history.replaceState(null,"","#"+id);
+    }};
+  },
+  pull:{allowed:()=>!!S,run:async()=>{try{S=await api("/api/state");render();}catch(e){}}}
+});
 (async()=>{
   const st=await api("/api/status");
   if(!st.authed)authScreen();
