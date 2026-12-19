@@ -24,6 +24,7 @@ spec:
           command: ["python", "/app/app.py"]
           envFrom:
             - secretRef: {name: photos-env}
+            - secretRef: {name: mail-env}
           env:
             - {name: BIND, value: "127.0.0.1"}
             - {name: LOOM_PORT, value: "8105"}

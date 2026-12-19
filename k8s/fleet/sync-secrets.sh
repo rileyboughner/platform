@@ -37,3 +37,6 @@ sync_env_file dashboard-env \
   "$HOME/.platform/containers/desk-dashboard/.env"
 sync_env_file photos-env \
   "$HOME/projects/photos/docker/.env"
+
+sync_env_file mail-env \
+  "$HOME/projects/mail/docker/.env"
