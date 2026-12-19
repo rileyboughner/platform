@@ -25,13 +25,18 @@ pixel-shift every minute, dim red night mode 20:00–05:00 (AMOLED burn-in).
     /mnt/tank usage, `tank_backup_last_success_timestamp_seconds` age;
     container count via the read-only Docker socket (GET only).
   - Job hunt: `/mnt/tank/services/jobs/state.json`, read-only mount.
-  - Calendar: Nextcloud CalDAV (`http://nextcloud`, Events/Classes/Faith/
-    Health, next 5 in 14 days). **Not wired yet**: no Nextcloud app password
-    exists on the server (the agenix `nextcloud-caldav` secret is
-    workstation-only), so the card shows "Unavailable" honestly. To wire it,
-    create a Nextcloud app password and add to this folder's `.env` on the
-    server, then `docker compose up -d`:
-    `NEXTCLOUD_USER=...` and `NEXTCLOUD_APP_PASSWORD=...`
+  - Calendar + Tasks: Loom CalDAV (`http://127.0.0.1:8105/dav/`, k8s
+    hostNetwork loopback). Collections are discovered by PROPFIND on
+    `/dav/calendars/rileyboughner/`; the calendar card shows the next 5
+    events in 14 days from Events/Classes/Faith/Health (recurrence
+    expanded client-side — Loom's REPORT returns whole collections),
+    and the Tasks card lists open VTODOs from the Tasks list with
+    complete/undo (recurring tasks advance to the next occurrence).
+    Auth is a Loom app password named "Dashboard" in this folder's
+    server-only `.env` (`LOOM_USER` / `LOOM_APP_PASSWORD`), synced to
+    the `dashboard-env` k8s Secret by `k8s/fleet/sync-secrets.sh`.
+    Under the Docker compose rollback the cards report unavailable:
+    Loom binds host loopback only, unreachable from a container.
 - Unavailable sources render as "Unavailable" with a reason — no fake data.
 - Client refreshes `/api/data` every 30 s; clock is client-side.
 

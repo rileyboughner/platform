@@ -20,6 +20,7 @@ unconfigured report available=false with a reason -- never invented data.
 """
 import base64
 import hashlib
+import html
 import calendar as _calendar
 import http.client
 import json
@@ -50,7 +51,9 @@ PROMETHEUS_SERVICE = os.environ.get(
 PROMETHEUS_NAMESPACE = os.environ.get("PROMETHEUS_NAMESPACE", "monitoring")
 JOBS_STATE = os.environ.get("JOBS_STATE", "/data/jobs/state.json")
 DOCKER_SOCKET = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
-NC_URL = os.environ.get("NEXTCLOUD_URL", "http://nextcloud").rstrip("/")
+# Loom (fleet app, hostNetwork loopback) serves CalDAV at /dav/;
+# app passwords only (created in Loom, named "Dashboard").
+LOOM_URL = os.environ.get("LOOM_URL", "http://127.0.0.1:8105").rstrip("/")
 WEAVE_DB = os.environ.get("WEAVE_DB", "/data/weave/weave.db")
 WEAVE_USER = os.environ.get("WEAVE_USER", "rileyboughner")
 WEAVE_URL = os.environ.get("WEAVE_URL", "http://docker-weave-server-1:4533").rstrip("/")
@@ -85,8 +88,8 @@ SETTINGS_FILE = os.environ.get("SETTINGS_FILE", "/app/settings/settings.json")
 # User management proxies to Weave's internal user API; the
 # secret lives only in this container's .env + Weave's .env.
 PLATFORM_SECRET = os.environ.get("PLATFORM_INTERNAL_SECRET", "").strip()
-NC_USER = os.environ.get("NEXTCLOUD_USER", "").strip()
-NC_PASS = os.environ.get("NEXTCLOUD_APP_PASSWORD", "").strip()
+LOOM_USER = os.environ.get("LOOM_USER", "rileyboughner").strip()
+LOOM_PASS = os.environ.get("LOOM_APP_PASSWORD", "").strip()
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ", "America/New_York"))
 WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast?latitude=39.1031&longitude=-84.5120"
@@ -360,10 +363,16 @@ def get_jobs():
 
 
 # ------------------------------------------------------------------ calendar
+# Calendar + todo cards read Loom CalDAV (127.0.0.1:8105, /dav/).
+# Collections are discovered by PROPFIND on the calendar home:
+# /dav/calendars/{owner}/cal-{id}/ (VEVENT) and tasks-{id}/ (VTODO).
+# Loom's calendar-query REPORT returns every object in a collection
+# (it does not apply time-range/expand/prop filters), so filtering and
+# recurrence expansion happen here, client-side.
 def _dav_raw(method, url, body=None, content_type="application/xml", headers=None):
     data = body.encode() if isinstance(body, str) else body
     req = urllib.request.Request(url, data=data, method=method)
-    token = base64.b64encode(f"{NC_USER}:{NC_PASS}".encode()).decode()
+    token = base64.b64encode(f"{LOOM_USER}:{LOOM_PASS}".encode()).decode()
     req.add_header("Authorization", f"Basic {token}")
     if data is not None:
         req.add_header("Content-Type", content_type)
@@ -379,59 +388,196 @@ def _dav(method, url, body):
     return _dav_raw(method, url, body)[2]
 
 
-def _parse_ics(text, cal_name):
-    text = text.replace("&#13;", "").replace("&#10;", "\n")
-    text = re.sub(r"\r?\n[ \t]", "", text)  # unfold
-    events = []
-    for block in re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", text, re.S):
-        props = {}
-        for line in block.splitlines():
-            if ":" not in line:
-                continue
+def _dav_home():
+    return f"/dav/calendars/{urllib.parse.quote(LOOM_USER, safe='')}/"
+
+
+def _dav_collections():
+    """[{href, name, comp}] from PROPFIND on Loom's calendar home.
+
+    comp is VEVENT/VTODO from supported-calendar-component-set,
+    falling back to the cal-{id}/tasks-{id} href shape.
+    """
+    listing = _dav("PROPFIND", LOOM_URL + _dav_home(),
+                   '<?xml version="1.0"?>'
+                   '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+                   "<d:prop><d:displayname/><d:resourcetype/>"
+                   "<c:supported-calendar-component-set/></d:prop></d:propfind>")
+    cols = []
+    for block in re.findall(r"<\w+:response>(.*?)</\w+:response>", listing, re.S):
+        href_m = re.search(r"<\w+:href>([^<]+)</\w+:href>", block)
+        name_m = re.search(r"<\w+:displayname>([^<]*)</\w+:displayname>", block)
+        if not href_m or ":calendar" not in block:
+            continue
+        href = html.unescape(href_m.group(1).strip())
+        if not re.fullmatch(re.escape(_dav_home()) + r"(?:cal|tasks)-\d+/", href):
+            continue
+        comp_m = re.search(r'<\w+:comp[^>]*name="(VEVENT|VTODO)"', block)
+        comp = comp_m.group(1) if comp_m else (
+            "VTODO" if "/tasks-" in href else "VEVENT")
+        cols.append({"href": href, "comp": comp,
+                     "name": html.unescape(name_m.group(1)).strip()
+                     if name_m else ""})
+    return cols
+
+
+def _ics_props(block):
+    """[(KEY;PARAMS, value)] for one component block, unfolded."""
+    props = []
+    for line in block.splitlines():
+        if ":" in line:
             key, value = line.split(":", 1)
-            props[key.strip().upper()] = value.strip()
-        start_key = next((k for k in props if k.startswith("DTSTART")), None)
-        raw_start = props.get(start_key) if start_key else None
-        if not raw_start:
-            continue
-        title = props.get("SUMMARY", "(untitled)").replace("\\,", ",").replace("\\n", " ")
-        all_day = bool(re.fullmatch(r"\d{8}", raw_start))
+            props.append((key.strip().upper(), value.strip()))
+    return props
+
+
+def _prop(props, name):
+    return next((v for k, v in props if k.split(";")[0] == name), None)
+
+
+def _parse_ical_aware(key, raw):
+    """(aware datetime, all_day) for a DTSTART-like value."""
+    raw = raw.strip()
+    if re.fullmatch(r"\d{8}", raw):
+        return (datetime.strptime(raw, "%Y%m%d").replace(tzinfo=LOCAL_TZ),
+                True)
+    # Keep the value's own zone so recurrence expansion preserves its
+    # wall time; callers convert occurrences to LOCAL_TZ for display.
+    dt = datetime.strptime(raw[:15], "%Y%m%dT%H%M%S")
+    tzid = re.search(r"TZID=([^;:]+)", key or "")
+    if raw.endswith("Z") or (tzid and tzid.group(1) == "UTC"):
+        return dt.replace(tzinfo=timezone.utc), False
+    if tzid:
         try:
-            if all_day:
-                start = datetime.strptime(raw_start, "%Y%m%d").replace(tzinfo=LOCAL_TZ)
-            elif raw_start.endswith("Z") or "TZID=UTC" in (start_key or ""):
-                start = datetime.strptime(raw_start.rstrip("Z"), "%Y%m%dT%H%M%S").replace(
-                    tzinfo=timezone.utc).astimezone(LOCAL_TZ)
-            else:
-                start = datetime.strptime(raw_start[:15], "%Y%m%dT%H%M%S").replace(
-                    tzinfo=LOCAL_TZ)
-        except ValueError:
+            return dt.replace(tzinfo=ZoneInfo(tzid.group(1))), False
+        except Exception:
+            pass
+    return dt.replace(tzinfo=LOCAL_TZ), False
+
+
+def _event_occurrences(props, win_start, win_end, overridden):
+    """Occurrence starts in [win_start, win_end] for one VEVENT.
+
+    Expands RRULE client-side (Loom REPORT does not expand); EXDATE
+    and RECURRENCE-ID overrides are honoured, RDATEs added.
+    """
+    start_key = next((k for k, _v in props
+                      if k.split(";")[0] == "DTSTART"), None)
+    raw_start = _prop(props, "DTSTART")
+    if not raw_start:
+        return []
+    try:
+        anchor, all_day = _parse_ical_aware(start_key, raw_start)
+    except ValueError:
+        return []
+    exdates = set()
+    for key, value in props:
+        if key.split(";")[0] == "EXDATE":
+            for piece in value.split(","):
+                try:
+                    ex, ex_day = _parse_ical_aware(key, piece)
+                    exdates.add(ex.date() if ex_day else ex)
+                except ValueError:
+                    pass
+    out = []
+
+    def add(occ):
+        if occ in overridden or occ.date() in overridden:
+            return
+        if occ in exdates or (all_day and occ.date() in exdates):
+            return
+        if win_start <= occ <= win_end:
+            out.append(occ.astimezone(LOCAL_TZ))
+
+    for key, value in props:
+        if key.split(";")[0] == "RDATE":
+            for piece in value.split(","):
+                try:
+                    add(_parse_ical_aware(key, piece)[0])
+                except ValueError:
+                    pass
+    rrule = _prop(props, "RRULE")
+    if not rrule or _prop(props, "RECURRENCE-ID"):
+        add(anchor)
+        return out
+    try:
+        rule = _parse_rrule(rrule)
+        if rule.get("FREQ") not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY") \
+                or {"BYSETPOS", "BYYEARDAY", "BYWEEKNO"} & rule.keys():
+            raise ValueError("unsupported RRULE")
+        count = int(rule["COUNT"]) if "COUNT" in rule else None
+        until = None
+        if "UNTIL" in rule:
+            until, until_day = _parse_ical_aware("UNTIL", rule["UNTIL"])
+            if until_day:
+                until = until.replace(hour=23, minute=59, second=59)
+    except (ValueError, KeyError):
+        add(anchor)
+        return out
+    seen = 0
+    day = anchor.date()
+    last_day = win_end.date()
+    while day <= last_day and (day - anchor.date()).days <= 20000:
+        if _rrule_matches(day, anchor.date(), rule):
+            occ = datetime.combine(day, anchor.timetz())
+            if occ >= anchor:
+                seen += 1
+                if count is not None and seen > count:
+                    break
+                if until and occ > until:
+                    break
+                add(occ)
+        day += timedelta(days=1)
+    return out
+
+
+def _parse_ics(text, cal_name, win_start, win_end):
+    text = html.unescape(text.replace("&#13;", "").replace("&#10;", "\n"))
+    text = re.sub(r"\r?\n[ \t]", "", text)  # unfold
+    comps = [_ics_props(b) for b in
+             re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", text, re.S)]
+    overridden = set()
+    for props in comps:
+        rid = _prop(props, "RECURRENCE-ID")
+        if rid:
+            key = next(k for k, _v in props
+                       if k.split(";")[0] == "RECURRENCE-ID")
+            try:
+                occ, occ_day = _parse_ical_aware(key, rid)
+                overridden.add(occ.date() if occ_day else occ)
+            except ValueError:
+                pass
+    events = []
+    for props in comps:
+        if (_prop(props, "STATUS") or "").upper() == "CANCELLED":
             continue
-        events.append({"title": title, "calendar": cal_name,
-                       "start": start.isoformat(), "all_day": all_day,
-                       "_sort": start.timestamp()})
+        title = (_prop(props, "SUMMARY") or "(untitled)") \
+            .replace("\\,", ",").replace("\\;", ";") \
+            .replace("\\n", " ").replace("\\\\", "\\")
+        raw_start = _prop(props, "DTSTART") or ""
+        all_day = bool(re.fullmatch(r"\d{8}", raw_start.strip()))
+        for start in _event_occurrences(props, win_start, win_end,
+                                        overridden):
+            events.append({"title": title, "calendar": cal_name,
+                           "start": start.isoformat(), "all_day": all_day,
+                           "_sort": start.timestamp()})
     return events
 
 
 def get_calendar():
     def fetch():
-        if not NC_USER or not NC_PASS:
+        if not LOOM_USER or not LOOM_PASS:
             return unavailable(
-                "Nextcloud credentials not configured on the server "
-                "(set NEXTCLOUD_USER / NEXTCLOUD_APP_PASSWORD in the service .env)")
+                "Loom credentials not configured on the server "
+                "(set LOOM_USER / LOOM_APP_PASSWORD in the service .env)")
         try:
-            listing = _dav("PROPFIND", f"{NC_URL}/remote.php/dav/calendars/{NC_USER}/",
-                           '<?xml version="1.0"?>'
-                           '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
-                           "<d:prop><d:displayname/><d:resourcetype/></d:prop></d:propfind>")
-            cals = []
-            for block in re.findall(r"<d:response>(.*?)</d:response>", listing, re.S):
-                href = re.search(r"<d:href>([^<]+)</d:href>", block)
-                name = re.search(r"<d:displayname>([^<]*)</d:displayname>", block)
-                if href and name and ":calendar" in block:
-                    cals.append((href.group(1), name.group(1)))
             wanted = {"events", "classes", "faith", "health"}
-            cals = [c for c in cals if c[1].strip().lower() in wanted] or cals
+            cals = [c for c in _dav_collections()
+                    if c["comp"] == "VEVENT"
+                    and c["name"].strip().lower() in wanted]
+            if not cals:
+                return unavailable(
+                    "Loom calendars Events/Classes/Faith/Health not found")
             now = datetime.now(timezone.utc)
             fmt = "%Y%m%dT%H%M%SZ"
             start, end = now.strftime(fmt), (now + timedelta(days=14)).strftime(fmt)
@@ -443,36 +589,50 @@ def get_calendar():
                     '<c:comp-filter name="VEVENT">'
                     f'<c:time-range start="{start}" end="{end}"/>'
                     "</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>")
+            win_start = datetime.now(LOCAL_TZ) - timedelta(hours=1)
+            win_end = datetime.now(LOCAL_TZ) + timedelta(days=14)
             events = []
-            for href, name in cals:
-                url = href if href.startswith("http") else NC_URL + href
-                resp = _dav("REPORT", url, body)
+            for cal in cals:
+                resp = _dav("REPORT", LOOM_URL + cal["href"], body)
                 for ics in re.findall(r"BEGIN:VCALENDAR.*?END:VCALENDAR", resp, re.S):
-                    events.extend(_parse_ics(ics, name))
-            cutoff = time.time() - 3600
-            events = sorted((e for e in events if e["_sort"] >= cutoff),
-                            key=lambda e: e["_sort"])[:5]
+                    events.extend(_parse_ics(ics, cal["name"],
+                                             win_start, win_end))
+            seen, unique = set(), []
+            for e in sorted(events, key=lambda e: e["_sort"]):
+                key = (e["title"], e["calendar"], e["start"])
+                if key not in seen:
+                    seen.add(key)
+                    unique.append(e)
+            events = unique[:5]
             for e in events:
                 e.pop("_sort", None)
             return {"available": True, "events": events}
         except urllib.error.HTTPError as e:
-            return unavailable(f"Nextcloud CalDAV returned HTTP {e.code}")
+            return unavailable(f"Loom CalDAV returned HTTP {e.code}")
         except Exception as e:
-            return unavailable(f"Nextcloud CalDAV unreachable ({type(e).__name__})")
+            return unavailable(f"Loom CalDAV unreachable ({type(e).__name__})")
     return cached("calendar", 300, fetch)
 
 
-
-
-TASK_CAL = "Tasks"
+def _tasks_collection():
+    """Loom task list named Tasks (else first tasks-{id}), or None."""
+    cols = [c for c in _dav_collections() if c["comp"] == "VTODO"]
+    for c in cols:
+        if c["name"].strip().lower() == "tasks":
+            return c
+    return cols[0] if cols else None
 
 
 def _task_resources(completed=None):
-    """VTODO resources in Riley's Tasks list: uid -> {href, etag, props}.
+    """VTODO resources in Riley's Loom Tasks list: uid -> {href, etag, props}.
 
-    completed=None: all; True/False filters on COMPLETED presence.
-    Only ever queries the single Tasks calendar.
+    completed=None: all; True/False filters on COMPLETED presence
+    (client-side: Loom REPORT does not apply prop filters).
+    Only ever queries the single Tasks collection.
     """
+    col = _tasks_collection()
+    if col is None:
+        raise LookupError("no Loom task list found")
     if completed is True:
         comp = '<c:prop-filter name="COMPLETED"/>'
     elif completed is False:
@@ -486,13 +646,12 @@ def _task_resources(completed=None):
             '<c:comp-filter name="VTODO">'
             + comp +
             "</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>")
-    resp = _dav("REPORT",
-                f"{NC_URL}/remote.php/dav/calendars/{NC_USER}/{TASK_CAL}/", body)
-    resp = resp.replace("&#13;", "")
+    resp = _dav("REPORT", LOOM_URL + col["href"], body)
+    resp = html.unescape(resp.replace("&#13;", ""))
     out = {}
-    for block in re.findall(r"<d:response>(.*?)</d:response>", resp, re.S):
-        href_m = re.search(r"<d:href>([^<]+)</d:href>", block)
-        etag_m = re.search(r"<d:getetag>([^<]*)</d:getetag>", block)
+    for block in re.findall(r"<\w+:response>(.*?)</\w+:response>", resp, re.S):
+        href_m = re.search(r"<\w+:href>([^<]+)</\w+:href>", block)
+        etag_m = re.search(r"<\w+:getetag>([^<]*)</\w+:getetag>", block)
         todo_m = re.search(r"BEGIN:VTODO(.*?)END:VTODO", block, re.S)
         if not href_m or not todo_m:
             continue
@@ -502,18 +661,24 @@ def _task_resources(completed=None):
                 k, v = line.split(":", 1)
                 props[k.strip().upper()] = v.strip()
         uid = props.get("UID")
-        if uid:
-            out[uid] = {"href": href_m.group(1),
-                        "etag": (etag_m.group(1).strip() if etag_m else None),
-                        "props": props}
+        if not uid:
+            continue
+        is_done = ("COMPLETED" in props
+                   or props.get("STATUS", "").upper() == "COMPLETED")
+        if completed is not None and is_done != completed:
+            continue
+        out[uid] = {"href": href_m.group(1).strip(),
+                    "collection": col["href"],
+                    "etag": (etag_m.group(1).strip() if etag_m else None),
+                    "props": props}
     return out
 
 
 def get_tasks():
-    """Open Nextcloud Tasks (VTODO) via CalDAV, same app password."""
+    """Open Loom Tasks (VTODO) via CalDAV, same app password."""
     def fetch():
-        if not NC_USER or not NC_PASS:
-            return unavailable("Nextcloud credentials not configured")
+        if not LOOM_USER or not LOOM_PASS:
+            return unavailable("Loom credentials not configured")
         tasks = []
         try:
             for uid, res in _task_resources(completed=False).items():
@@ -539,9 +704,9 @@ def get_tasks():
                               "recurring": "RRULE" in props,
                               "_sort": due.timestamp() if due else 9e18})
         except urllib.error.HTTPError as e:
-            return unavailable(f"Nextcloud CalDAV returned HTTP {e.code}")
+            return unavailable(f"Loom CalDAV returned HTTP {e.code}")
         except Exception as e:
-            return unavailable(f"Nextcloud CalDAV unreachable ({type(e).__name__})")
+            return unavailable(f"Loom CalDAV unreachable ({type(e).__name__})")
         tasks.sort(key=lambda t: t["_sort"])
         for t in tasks:
             t.pop("_sort", None)
@@ -550,7 +715,7 @@ def get_tasks():
 
 
 # ------------------------------------------------------- recurring tasks
-# Nextcloud Tasks (0.18+) completes a recurring task by advancing the
+# Completing a recurring task advances the
 # master VTODO's DUE (anchored on DUE, else DTSTART) to the next
 # occurrence; STATUS:COMPLETED on the master would end the series.
 # We do the same. Overdue tasks advance to the first occurrence after
@@ -705,8 +870,8 @@ def set_task_completed(uid, completed):
     the href is taken from the CalDAV listing, never from the client.
     No other CalDAV writes exist in this service.
     """
-    if not NC_USER or not NC_PASS:
-        return 503, {"error": "Nextcloud credentials not configured"}
+    if not LOOM_USER or not LOOM_PASS:
+        return 503, {"error": "Loom credentials not configured"}
     if not uid or not isinstance(uid, str) or len(uid) > 200:
         return 400, {"error": "bad uid"}
     try:
@@ -715,11 +880,14 @@ def set_task_completed(uid, completed):
         if not res:
             return 404, {"error": "task not found in Tasks list"}
         href = res["href"]
-        prefix = f"/remote.php/dav/calendars/{NC_USER}/{TASK_CAL}/"
-        if not href.startswith(prefix) or ".." in href or not href.endswith(".ics"):
+        # href must be a single .ics object inside the discovered
+        # Loom Tasks collection (tasks-{id}/), never client-supplied.
+        if not href.startswith(res["collection"]) or ".." in href \
+                or not re.fullmatch(re.escape(res["collection"])
+                                    + r"[^/]+\.ics", href):
             return 403, {"error": "task href outside Tasks list"}
         recurring = "RRULE" in res["props"]
-        url = NC_URL + href
+        url = LOOM_URL + href
         if not completed:
             snap = _undo_snapshots.pop(uid, None)
             if snap and snap[0] == url and snap[2] > time.time():
@@ -843,9 +1011,9 @@ def set_task_completed(uid, completed):
         if completed:
             _undo_snapshots[uid] = (url, ics, time.time() + 3600)
     except urllib.error.HTTPError as e:
-        return 502, {"error": f"Nextcloud CalDAV returned HTTP {e.code}"}
+        return 502, {"error": f"Loom CalDAV returned HTTP {e.code}"}
     except Exception as e:
-        return 502, {"error": f"Nextcloud CalDAV unreachable ({type(e).__name__})"}
+        return 502, {"error": f"Loom CalDAV unreachable ({type(e).__name__})"}
     with _cache_lock:
         _cache.pop("tasks", None)
     result = {"ok": True, "uid": uid, "completed": completed}
@@ -1692,7 +1860,7 @@ const when=e.all_day?'All day':s.toLocaleTimeString([],{hour:'numeric',minute:'2
 const mon=s.toLocaleDateString([],{month:'long'});
 return `<div class="item"><div class="datechip"><span class="dow">${dow}</span><span class="dnum">${dnum}</span></div><div class="main"><div class="t">${esc(e.title)}</div><div class="s">${mon} \u00b7 ${esc(e.calendar)}</div></div><div class="when">${when}</div></div>`;}).join('')+`</div>`;}
 function tasks(d){if(!d.available)return unavail(d);
-if(!d.tasks.length)return `<div class="empty"><div class="big">All clear</div><p class="mut">No open tasks in Nextcloud Tasks.</p></div>`;
+if(!d.tasks.length)return `<div class="empty"><div class="big">All clear</div><p class="mut">No open tasks in Loom Tasks.</p></div>`;
 return `<div class="list">`+d.tasks.slice(0,12).map(t=>{const due=t.due?new Date(t.due):null;
 const when=due?due.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):'No due date';
 const over=due&&due<new Date();
@@ -2034,7 +2202,7 @@ deck.innerHTML=
 slide('teal','Bedroom',home(d.home))+
 `<section class="slide cyan" id="np-slide">${media(d.weave)}</section>`+
 `<section class="slide violet" id="watch-slide">${watchCard(watchData)}</section>`+
-slide('violet','Up next \u00b7 Nextcloud',calendar(d.calendar))+
+slide('violet','Up next \u00b7 Loom',calendar(d.calendar))+
 slide('amber','Tasks',tasks(d.tasks))+
 slide('violet','Server',server(d.server));
 total=deck.children.length;

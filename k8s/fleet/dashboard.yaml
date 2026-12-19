@@ -30,7 +30,10 @@ spec:
             - {name: DESK_PORT, value: "8104"}
             - {name: TZ, value: America/New_York}
             - {name: HA_URL, value: "http://127.0.0.1:8123"}
-            - {name: NEXTCLOUD_URL, value: "http://127.0.0.1:8080"}
+            # Loom CalDAV (hostNetwork loopback); LOOM_APP_PASSWORD
+            # ("Dashboard" app password) comes from dashboard-env.
+            - {name: LOOM_URL, value: "http://127.0.0.1:8105"}
+            - {name: LOOM_USER, value: "rileyboughner"}
             - {name: REEL_URL, value: "http://127.0.0.1:4546"}
             # Weave internal command/cover endpoints (now-playing controls);
             # app.py default is the old Docker container name, unresolvable here.

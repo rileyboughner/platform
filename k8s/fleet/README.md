@@ -14,8 +14,10 @@ Migrated from Docker Compose 2026-12-18. Nextcloud stays on Docker.
 - Data: hostPath binds to the same tank paths compose used
   (`/mnt/tank/services/<app>`, media ro). No PVC copy, no data move.
 - Secrets: `sync-secrets.sh` builds k8s Secrets from the Docker
-  containers' env (sourced from server-only `.env` files). Never commit
-  secret values.
+  containers' env (sourced from server-only `.env` files); Dashboard's
+  syncs straight from `containers/desk-dashboard/.env`. Never commit
+  secret values. Dashboard's calendar/tasks cards read Loom CalDAV on
+  loopback :8105 with a Loom app password from that `.env`.
 - Images: local builds imported into containerd with
   `import-images.sh` (`imagePullPolicy: Never`). Rebuild flow per app:
   `docker build -t <app>:<newtag> ...`, import, bump tag in manifest,

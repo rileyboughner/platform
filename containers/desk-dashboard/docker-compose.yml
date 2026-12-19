@@ -17,8 +17,8 @@ services:
       - "131"
       - "1000"
     command: ["python", "/app/app.py"]
-    # .env is server-only (gitignored): HA_TOKEN, optional Nextcloud app
-    # password, REEL_INTERNAL_SECRET (shared with Reel; Watch card).
+    # .env is server-only (gitignored): HA_TOKEN, Loom app password
+    # (calendar/tasks cards), REEL_INTERNAL_SECRET (Watch card).
     env_file:
       - .env
     environment:
@@ -28,7 +28,11 @@ services:
       - KUBECONFIG=/kube/k3s.yaml
       - K8S_API_SERVER=https://192.168.1.2:6443
       - JOBS_STATE=/data/jobs/state.json
-      - NEXTCLOUD_URL=http://nextcloud
+      # Loom binds host loopback only (k8s hostNetwork), so this
+      # Docker rollback cannot reach it; calendar/tasks cards report
+      # unavailable under compose. The k8s manifest sets the real URL.
+      - LOOM_URL=http://127.0.0.1:8105
+      - LOOM_USER=rileyboughner
       # Reel server by container name on reel_default (below).
       - REEL_URL=http://reel-reel-server-1:4533
     ports:
