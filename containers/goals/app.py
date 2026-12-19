@@ -4,8 +4,9 @@
 Serves a single-page frontend plus a JSON API. Login is verified
 against Weave's /api/auth/verify (per-app access for "goals"); we then
 issue our own HMAC-signed session cookie. State is per-user in
-$GOALS_DATA: the primary user (admin/rileyboughner) keeps state.json,
-everyone else gets state-<username>.json. Platform accent/glass/radius
+$GOALS_DATA: rileyboughner keeps state.json, everyone else (including
+admin, a separate account -- no aliasing, Riley 2026-12-18) gets
+state-<username>.json (admin -> state-admin.json, empty/default). Platform accent/glass/radius
 come from the shared settings.json, read per request.
 """
 import base64
@@ -33,7 +34,7 @@ PLATFORM_SETTINGS_DEFAULTS = {
     "accent": "#1ed760", "glass": 0.06, "radius": 16,
     "night_mode": True, "auto_return_mins": 3,
 }
-PRIMARY_USERS = {"admin", "rileyboughner"}
+PRIMARY_USER = "rileyboughner"  # only this account uses state.json
 SECRET_PATH = os.path.join(DATA_DIR, "session_secret")
 LOCK = threading.Lock()
 SESSION_DAYS = 30
@@ -201,16 +202,17 @@ def seed_state():
 
 
 def state_path(user):
-    if user in PRIMARY_USERS:
+    u = str(user or "").strip().lower()
+    if u == PRIMARY_USER:
         return os.path.join(DATA_DIR, "state.json")
-    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", user)
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", u)
     return os.path.join(DATA_DIR, f"state-{safe}.json")
 
 
 def load_state(user):
     path = state_path(user)
     if not os.path.exists(path):
-        st = seed_state() if user in PRIMARY_USERS else {
+        st = seed_state() if str(user or '').strip().lower() == PRIMARY_USER else {
             "goals": [],
             "nt": {"books": [
                 {"name": n, "chapters": c, "month": m, "done": False}
