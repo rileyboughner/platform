@@ -52,6 +52,10 @@ notify_failure() {
 # previous backup dump stays untouched (dumps rsync has no --delete).
 dump_nextcloud() {
   local out="$STAGING/nextcloud.sql.gz"
+  # Nextcloud taken down Dec 18, 2026 (not removed): skip, don't fail/page.
+  if [[ "$(docker inspect -f '{{.State.Running}}' nextcloud-db 2>/dev/null)" != "true" ]]; then
+    log "skip nextcloud pg_dump: nextcloud-db not running"; return
+  fi
   if docker exec nextcloud-db pg_dump -U nextcloud nextcloud 2>/dev/null \
        | gzip -c > "$out.tmp" && gzip -t "$out.tmp" 2>/dev/null; then
     mv "$out.tmp" "$out"; log "dump nextcloud ok ($(du -h "$out" | cut -f1))"
@@ -62,6 +66,10 @@ dump_nextcloud() {
 
 dump_authentik() {
   local out="$STAGING/authentik.sql.gz"
+  # Authentik taken down Dec 18, 2026 (scaled 0/0): skip, don't fail/page.
+  if [[ "$(kubectl -n authentik get pod authentik-postgresql-0 -o jsonpath='{.status.phase}' 2>/dev/null)" != "Running" ]]; then
+    log "skip authentik pg_dump: authentik-postgresql-0 not running"; return
+  fi
   # Password stays inside the pod (read from its secret file, never printed).
   if kubectl -n authentik exec authentik-postgresql-0 -- \
        sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_dump -U authentik authentik' \
@@ -119,7 +127,7 @@ run_syncs() {
       --human-readable --stats "${dumps[@]}" "$DEST/dumps/" \
       || fail "dumps rsync rc=$?"
   else
-    fail "no staged dumps to copy"
+    log "skip dumps: none staged (services down); last good dumps kept"
   fi
 
   # Nextcloud: data + config + custom apps (DB via pg_dump, app code and
