@@ -26,7 +26,7 @@ spec:
             - {name: BIND, value: "127.0.0.1"}
             - {name: LOOM_PORT, value: "8105"}
             - {name: LOOM_DATA, value: /data}
-            - {name: LOOM_DOCUMENTS, value: /documents}
+            - {name: LOOM_FILES, value: /files}
             - {name: LOOM_STATIC, value: /app/static}
             - {name: LOOM_WEAVE_URL, value: "http://127.0.0.1:4545"}
             - {name: LOOM_PLATFORM_SETTINGS, value: /app/platform-settings/settings.json}
@@ -47,7 +47,7 @@ spec:
             - {name: app, mountPath: /app/app.py, readOnly: true}
             - {name: static, mountPath: /app/static, readOnly: true}
             - {name: data, mountPath: /data}
-            - {name: documents, mountPath: /documents}
+            - {name: files, mountPath: /files}
             - {name: settings, mountPath: /app/platform-settings, readOnly: true}
       volumes:
         - name: app
@@ -56,7 +56,7 @@ spec:
           hostPath: {path: /home/admin/projects/loom/static, type: Directory}
         - name: data
           hostPath: {path: /mnt/tank/services/loom, type: Directory}
-        - name: documents
-          hostPath: {path: /mnt/tank/files/Documents, type: Directory}
+        - name: files
+          hostPath: {path: /mnt/tank/files, type: Directory}
         - name: settings
           hostPath: {path: /home/admin/.platform/containers/desk-dashboard/settings, type: Directory}
