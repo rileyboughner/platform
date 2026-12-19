@@ -1,25 +1,40 @@
 #!/usr/bin/env python3
-"""Riley's personal goals tracker. Python stdlib only.
+"""Goals tracker, fleet app. Python stdlib only.
 
-Serves a single-page frontend plus a JSON API. State lives in
-$GOALS_DATA/state.json (bind-mounted). First-run password setup;
-salted pbkdf2 hash in $GOALS_DATA/auth.json; HMAC-signed cookie sessions.
+Serves a single-page frontend plus a JSON API. Login is verified
+against Weave's /api/auth/verify (per-app access for "goals"); we then
+issue our own HMAC-signed session cookie. State is per-user in
+$GOALS_DATA: the primary user (admin/rileyboughner) keeps state.json,
+everyone else gets state-<username>.json. Platform accent/glass/radius
+come from the shared settings.json, read per request.
 """
+import base64
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 
 DATA_DIR = os.environ.get("GOALS_DATA", "/data")
 PORT = int(os.environ.get("GOALS_PORT", "8101"))
-STATE_PATH = os.path.join(DATA_DIR, "state.json")
-AUTH_PATH = os.path.join(DATA_DIR, "auth.json")
+BIND = os.environ.get("GOALS_BIND", "127.0.0.1")
+WEAVE_URL = os.environ.get("GOALS_WEAVE_URL", "http://127.0.0.1:4545").rstrip("/")
+PLATFORM_SETTINGS_FILE = os.environ.get(
+    "GOALS_PLATFORM_SETTINGS", "/app/platform-settings/settings.json")
+PLATFORM_SETTINGS_DEFAULTS = {
+    "accent": "#1ed760", "glass": 0.06, "radius": 16,
+    "night_mode": True, "auto_return_mins": 3,
+}
+PRIMARY_USERS = {"admin", "rileyboughner"}
+SECRET_PATH = os.path.join(DATA_DIR, "session_secret")
 LOCK = threading.Lock()
 SESSION_DAYS = 30
 
@@ -37,6 +52,69 @@ NT_BOOKS = [
     ("1 John", 5, "2028-10"), ("2 John", 1, "2028-11"), ("3 John", 1, "2028-11"),
     ("Revelation", 22, "2028-12"),
 ]
+
+
+def platform_settings():
+    out = dict(PLATFORM_SETTINGS_DEFAULTS)
+    try:
+        with open(PLATFORM_SETTINGS_FILE) as f:
+            raw = json.load(f)
+    except Exception:
+        return out
+    if not isinstance(raw, dict):
+        return out
+    accent = str(raw.get("accent", "")).strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", accent):
+        out["accent"] = accent
+    try:
+        out["glass"] = min(0.16, max(0.0, float(raw.get("glass", out["glass"]))))
+    except (TypeError, ValueError):
+        pass
+    try:
+        out["radius"] = int(min(28, max(0, float(raw.get("radius", out["radius"])))))
+    except (TypeError, ValueError):
+        pass
+    if isinstance(raw.get("night_mode"), bool):
+        out["night_mode"] = raw["night_mode"]
+    try:
+        mins = int(raw.get("auto_return_mins", out["auto_return_mins"]))
+        if mins in (0, 1, 3, 5, 10):
+            out["auto_return_mins"] = mins
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def platform_settings_payload():
+    st = platform_settings()
+    return {"app": "platform", "settings": st, "tokens": {
+        "--accent": st["accent"],
+        "--accent-dim": f"color-mix(in srgb, {st['accent']} 16%, transparent)",
+        "--glass": f"rgba(255,255,255,{st['glass']})",
+        "--glass-border": f"rgba(255,255,255,{round(st['glass'] + 0.02, 3)})",
+        "--radius-card": f"{st['radius']}px",
+        "--radius-btn": f"{max(0, st['radius'] - 4)}px",
+        "--radius-pill": "999px",
+    }}
+
+
+def favicon_bytes():
+    accent = platform_settings()["accent"]
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+            f'<rect width="64" height="64" rx="14" fill="#18181a"/>'
+            f'<circle cx="32" cy="32" r="17" fill="none" stroke="{accent}" stroke-width="6"/>'
+            f'<circle cx="32" cy="32" r="6" fill="{accent}"/></svg>').encode()
+
+
+def manifest_bytes():
+    accent = platform_settings()["accent"]
+    return json.dumps({
+        "id": "/", "name": "Goals", "short_name": "Goals",
+        "start_url": "/", "scope": "/", "display": "standalone",
+        "theme_color": "#121212", "background_color": "#121212",
+        "icons": [{"src": "/favicon.ico?v=" + accent[1:], "sizes": "any",
+                   "type": "image/svg+xml", "purpose": "any"}],
+    }).encode()
 
 
 def ms(*texts):
@@ -122,90 +200,159 @@ def seed_state():
     }
 
 
-def load_state():
-    if not os.path.exists(STATE_PATH):
-        st = seed_state()
-        save_state(st)
+def state_path(user):
+    if user in PRIMARY_USERS:
+        return os.path.join(DATA_DIR, "state.json")
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", user)
+    return os.path.join(DATA_DIR, f"state-{safe}.json")
+
+
+def load_state(user):
+    path = state_path(user)
+    if not os.path.exists(path):
+        st = seed_state() if user in PRIMARY_USERS else {
+            "goals": [],
+            "nt": {"books": [
+                {"name": n, "chapters": c, "month": m, "done": False}
+                for (n, c, m) in NT_BOOKS]},
+            "runs": [],
+            "pipeline": {"applications": 0, "screens": 0, "interviews": 0, "offers": 0},
+            "applications": [],
+        }
+        save_state(user, st)
         return st
-    with open(STATE_PATH) as f:
+    with open(path) as f:
         return json.load(f)
 
 
-def save_state(st):
-    tmp = STATE_PATH + ".tmp"
+def save_state(user, st):
+    path = state_path(user)
+    tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(st, f, indent=1)
-    os.replace(tmp, STATE_PATH)
+    os.replace(tmp, path)
 
 
-def load_auth():
-    if not os.path.exists(AUTH_PATH):
+def session_secret():
+    try:
+        with open(SECRET_PATH) as f:
+            s = f.read().strip()
+        if s:
+            return s
+    except OSError:
+        pass
+    s = secrets.token_hex(32)
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with open(SECRET_PATH, "w") as f:
+        f.write(s)
+    os.chmod(SECRET_PATH, 0o600)
+    return s
+
+
+def make_session(user):
+    u = base64.urlsafe_b64encode(user.encode()).decode().rstrip("=")
+    payload = f"{u}.{int(time.time()) + SESSION_DAYS * 86400}"
+    sig = hmac.new(session_secret().encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return payload + "." + sig
+
+
+def check_session(value):
+    if not value or value.count(".") != 2:
         return None
-    with open(AUTH_PATH) as f:
-        return json.load(f)
-
-
-def hash_password(password, salt_hex):
-    return hashlib.pbkdf2_hmac(
-        "sha256", password.encode(), bytes.fromhex(salt_hex), 200_000
-    ).hex()
-
-
-def make_session(auth):
-    exp = str(int(time.time()) + SESSION_DAYS * 86400)
-    sig = hmac.new(auth["secret"].encode(), exp.encode(), hashlib.sha256).hexdigest()
-    return exp + "." + sig
-
-
-def check_session(auth, value):
-    if not auth or not value or "." not in value:
-        return False
-    exp, sig = value.rsplit(".", 1)
+    u, exp, sig = value.split(".")
+    good = hmac.new(session_secret().encode(), f"{u}.{exp}".encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, good):
+        return None
     try:
         if int(exp) < time.time():
-            return False
-    except ValueError:
-        return False
-    good = hmac.new(auth["secret"].encode(), exp.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(sig, good)
+            return None
+        return base64.urlsafe_b64decode(u + "=" * (-len(u) % 4)).decode()
+    except (ValueError, UnicodeDecodeError):
+        return None
 
+
+def weave_verify(username, password):
+    """Identity dict if Weave grants Goals access, else None.
+    Raises RuntimeError if Weave can't be reached."""
+    req = urllib.request.Request(
+        WEAVE_URL + "/api/auth/verify",
+        data=json.dumps({"username": username, "password": password, "app": "goals"}).encode(),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            body = json.loads(r.read() or b"{}")
+            if not isinstance(body, dict):
+                return None
+            apps = body.get("apps")
+            if isinstance(apps, list) and "goals" not in apps and not body.get("is_admin"):
+                return None
+            return {"username": body.get("username") or username,
+                    "is_admin": bool(body.get("is_admin"))}
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401, 403, 404, 422):
+            return None
+        raise RuntimeError("login service error")
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        raise RuntimeError("login service unreachable")
 
 PAGE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121212">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Goals">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
 <title>Goals</title>
 <style>
-:root{--bg:#0f1115;--card:#171a21;--card2:#1e222c;--text:#e8eaf0;--muted:#9aa3b2;--accent:#3ecf8e;--accent2:#5aa9ff;--warn:#ffb454;--border:#262b36}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:16px;line-height:1.45}
-header{position:sticky;top:0;background:rgba(15,17,21,.95);backdrop-filter:blur(6px);border-bottom:1px solid var(--border);z-index:10}
-.hwrap{max-width:760px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:14px}
-.hwrap h1{font-size:19px;margin:0;flex:1}
-nav a{color:var(--muted);text-decoration:none;font-size:14px;margin-left:12px}
-nav a:hover{color:var(--text)}
-main{max-width:760px;margin:0 auto;padding:16px}
-section{margin-bottom:28px}
-h2{font-size:17px;margin:0 0 12px;color:var(--text)}
-.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px}
+:root{color-scheme:dark;--bg:#121212;--surface:#18181a;--glass:rgba(255,255,255,.06);--glass-hover:rgba(255,255,255,.1);--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.18);--text:#fff;--muted:#a7a7a7;--accent:#1ed760;--accent-dim:rgba(30,215,96,.16);--accent-ink:#000;--warn:#ffb454;--radius-card:16px;--radius-btn:12px;--radius-pill:999px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,sans-serif;font-size:16px;line-height:1.45}
+header.topbar{position:fixed;top:0;left:0;right:0;z-index:30;height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 1.5rem 0;background:linear-gradient(var(--glass),var(--glass)),rgba(24,24,26,.85);backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:1.5rem}
+.brand{color:var(--text);text-decoration:none;font-size:1.15rem;font-weight:600;flex:none}
+.topbar nav{display:flex;align-items:center;gap:1.25rem}
+.topbar nav a{position:relative;color:var(--muted);text-decoration:none;font-size:.95rem;font-weight:500;padding:.375rem .25rem;border-radius:8px}
+.topbar nav a:hover{color:var(--text);background:var(--glass-hover)}
+.topbar nav a::after{content:"";position:absolute;left:.25rem;right:.25rem;bottom:-.375rem;height:2px;border-radius:var(--radius-pill);background:transparent}
+.topbar nav a:hover::after{background:var(--border-strong)}
+.topbar nav a.on{color:var(--text)}
+.topbar nav a.on::after{background:var(--accent)}
+.profile{margin-left:auto;position:relative;flex:none}
+.profile>button{width:40px;height:40px;border-radius:10px;background:var(--glass);border:2px solid var(--border-strong);color:var(--text);font-size:15px;font-weight:700;cursor:pointer;padding:0;min-height:0}
+.profile>button:hover{background:var(--glass-hover)}
+.pmenu{position:absolute;right:0;top:calc(100% + 8px);min-width:180px;background:linear-gradient(var(--glass),var(--glass)),var(--surface);backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--border);border-radius:var(--radius-card);padding:8px;box-shadow:0 16px 40px rgba(0,0,0,.5)}
+.pmenu .who{padding:8px 10px;color:var(--muted);font-size:13px;border-bottom:1px solid var(--border);margin-bottom:6px}
+.pmenu button{width:100%;text-align:left;background:none;border:0;color:var(--text);padding:10px;border-radius:8px;font-size:14px;cursor:pointer;min-height:44px}
+.pmenu button:hover{background:var(--glass-hover)}
+main{max-width:760px;margin:0 auto;padding:calc(56px + env(safe-area-inset-top) + 24px) 16px 24px}
+section{margin-bottom:28px;scroll-margin-top:calc(56px + env(safe-area-inset-top) + 16px)}
+h2{font-size:1.5rem;font-weight:700;margin:0 0 12px}
+.card{background:var(--glass);backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--border);border-radius:var(--radius-card);padding:16px;margin-bottom:12px}
 .gtitle{font-size:17px;font-weight:600;margin:0}
 .deadline{color:var(--warn);font-size:13px;font-weight:600}
 .status{color:var(--muted);font-size:14px;margin:6px 0 10px}
-.bar{height:10px;background:var(--card2);border-radius:6px;overflow:hidden;margin:8px 0 4px}
-.bar>div{height:100%;background:var(--accent);border-radius:6px;transition:width .3s}
-.bar.blue>div{background:var(--accent2)}
+.bar{height:10px;background:var(--glass);border-radius:var(--radius-pill);overflow:hidden;margin:8px 0 4px}
+.bar>div{height:100%;background:var(--accent);border-radius:var(--radius-pill);transition:width .3s}
 .pct{font-size:13px;color:var(--muted)}
 .ms{list-style:none;margin:10px 0 0;padding:0}
 .ms li{display:flex;align-items:center;gap:10px;padding:9px 4px;border-top:1px solid var(--border);cursor:pointer;min-height:44px}
-.ms li .box{width:22px;height:22px;border:2px solid var(--muted);border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;font-size:15px;color:#0f1115}
-.ms li.done .box{background:var(--accent);border-color:var(--accent)}
+.box{width:22px;height:22px;border:2px solid var(--border-strong);border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:var(--accent-ink);transition:background .15s,border-color .15s}
+.ms li:hover .box,.book:hover .box{background:var(--accent-dim);border-color:var(--accent)}
+.ms li.done .box,.book.done .box{background:var(--accent);border-color:var(--accent)}
 .ms li.done .mt{color:var(--muted);text-decoration:line-through}
 .addrow{display:flex;gap:8px;margin-top:10px}
-input[type=text],input[type=password],input[type=number],input[type=date]{background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:11px 12px;font-size:16px;flex:1;min-width:0}
-button{background:var(--accent);color:#0b0e13;border:0;border-radius:10px;padding:11px 16px;font-size:15px;font-weight:600;cursor:pointer;min-height:44px}
-button.ghost{background:var(--card2);color:var(--text);border:1px solid var(--border)}
-button:active{opacity:.8}
+input[type=text],input[type=password],input[type=number],input[type=date]{background:var(--glass);backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--border);color:var(--text);border-radius:var(--radius-btn);padding:.5rem .75rem;font-size:.9rem;min-height:44px;flex:1;min-width:0;font-family:inherit}
+input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+button{background:var(--accent);color:var(--accent-ink);border:0;border-radius:var(--radius-btn);padding:.5rem .75rem;font-size:.9rem;font-weight:600;cursor:pointer;min-height:44px;font-family:inherit}
+button:hover{filter:brightness(1.08)}
+button.ghost{background:var(--glass);color:var(--text);border:1px solid var(--border)}
+button.ghost:hover{background:var(--glass-hover);filter:none}
+button:active{transform:scale(.98)}
 .note{border-top:1px solid var(--border);padding:8px 4px;font-size:14px}
 .note .d{color:var(--muted);font-size:12px}
 .month{margin-bottom:14px}
@@ -214,12 +361,10 @@ button:active{opacity:.8}
 .month.current .card{border-color:var(--accent)}
 .book{display:flex;align-items:center;gap:10px;padding:9px 4px;border-top:1px solid var(--border);cursor:pointer;min-height:44px}
 .book:first-child{border-top:0}
-.book .box{width:22px;height:22px;border:2px solid var(--muted);border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;font-size:15px;color:#0f1115}
-.book.done .box{background:var(--accent2);border-color:var(--accent2)}
 .book.done .bn{color:var(--muted);text-decoration:line-through}
 .ch{margin-left:auto;color:var(--muted);font-size:13px}
 .stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 16px;flex:1;min-width:100px;text-align:center}
+.stat{background:var(--glass);backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--border);border-radius:var(--radius-card);padding:12px 16px;flex:1;min-width:100px;text-align:center}
 .stat .v{font-size:24px;font-weight:700}
 .stat .l{font-size:12px;color:var(--muted)}
 .runrow{display:flex;align-items:center;gap:10px;padding:9px 4px;border-top:1px solid var(--border)}
@@ -227,30 +372,58 @@ button:active{opacity:.8}
 .runrow .dt{color:var(--muted);font-size:13px}
 .runrow .del{margin-left:auto;background:none;border:0;color:var(--muted);font-size:18px;padding:6px 10px;min-height:0}
 .pipe{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.pcell{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;text-align:center}
+.pcell{background:var(--glass);backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--border);border-radius:var(--radius-card);padding:14px;text-align:center}
 .pcell .v{font-size:30px;font-weight:700}
 .pcell .l{color:var(--muted);font-size:13px;margin-bottom:8px}
 .pcell .btns{display:flex;gap:8px;justify-content:center}
 .pcell .btns button{width:48px;height:44px;padding:0;font-size:20px}
-.auth{max-width:400px;margin:12vh auto 0;padding:0 16px}
+.auth{max-width:400px;margin:0 auto;padding:calc(56px + 12vh) 16px 0}
 .auth .card{padding:24px}
-.auth h1{font-size:22px;margin:0 0 8px}
+.auth h1{font-size:1.5rem;font-weight:700;margin:0 0 8px}
 .auth p{color:var(--muted);font-size:14px}
+.auth input{width:100%;margin-bottom:10px;flex:none}
+.auth button{width:100%}
 .err{color:#ff7a7a;font-size:14px;min-height:20px}
 .form3{display:flex;gap:8px;flex-wrap:wrap}
 .form3 input[type=date]{flex:1.2}
 .form3 input[type=number]{flex:.8}
 .form3 input[type=text]{flex:2}
 .small{font-size:13px;color:var(--muted)}
-.editlink{color:var(--accent2);font-size:13px;cursor:pointer;background:none;border:0;padding:4px 0;min-height:0}
+.editlink{color:var(--accent);font-size:13px;cursor:pointer;background:none;border:0;padding:4px 0;min-height:0}
 footer{text-align:center;color:var(--muted);font-size:13px;padding:20px}
-footer button{background:none;border:0;color:var(--muted);text-decoration:underline;min-height:0;padding:4px}
+.bottomnav{display:none}
+@media(max-width:640px){
+  header.topbar{padding-left:1rem;padding-right:1rem;gap:1rem}
+  .topbar nav{display:none}
+  main{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+  .bottomnav{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;left:0;right:0;bottom:0;z-index:30;background:linear-gradient(var(--glass),var(--glass)),rgba(24,24,26,.9);backdrop-filter:blur(16px) saturate(140%);border-top:1px solid var(--border);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+  .bottomnav a{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:52px;justify-content:center;color:var(--muted);text-decoration:none;font-size:.66rem;font-weight:600;border-radius:var(--radius-btn);padding:4px 2px}
+  .bottomnav a svg{width:22px;height:22px}
+  .bottomnav a.on{color:var(--accent);background:var(--accent-dim)}
+  .bottomnav a:active{transform:scale(.96)}
+}
 </style>
 </head>
 <body>
 <div id="root"></div>
 <script>
-let S=null;
+let S=null,ME=null;
+let _psetAccent='';
+async function pollPlatformSettings(){
+  try{
+    const r=await fetch('/api/platform-settings');if(!r.ok)return;
+    const d=await r.json(),st=d.settings||{},t=d.tokens||{};
+    const root=document.documentElement.style;
+    for(const k in t)root.setProperty(k,t[k]);
+    if(t['--glass-border'])root.setProperty('--border',t['--glass-border']);
+    if(st.accent&&st.accent!==_psetAccent){
+      _psetAccent=st.accent;const v='?v='+st.accent.slice(1);
+      const f=document.querySelector('link[rel="icon"]');if(f)f.href='/favicon.ico'+v;
+      const m=document.querySelector('link[rel="manifest"]');if(m)m.href='/manifest.webmanifest'+v;
+    }
+  }catch(e){}
+}
+pollPlatformSettings();setInterval(pollPlatformSettings,5000);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,body){
@@ -265,6 +438,19 @@ function goalProgress(g){
   const total=g.milestones.length;const done=g.milestones.filter(m=>m.done).length;
   return{done,total,pct:total?Math.round(done/total*100):0};
 }
+
+const NAV=[["goals","Goals",'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>'],
+["bible","Bible",'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>'],
+["running","Running",'<path d="M13 4l3 3-2 4 3 4"/><circle cx="14" cy="3" r="1.6"/><path d="M11 11l-3 2-1 5M11 11l-2 4-4 2"/>'],
+["job","Job",'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>']];
+function navLinks(){return NAV.map(([id,label])=>`<a href="#${id}" data-nav="${id}">${label}</a>`).join("")}
+function bottomLinks(){return NAV.map(([id,label,icon])=>`<a href="#${id}" data-nav="${id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icon}</svg>${label}</a>`).join("")}
+function syncNav(){
+  const y=scrollY+120;let cur="goals";
+  for(const [id] of NAV){const el=document.getElementById(id);if(el&&el.offsetTop<=y)cur=id;}
+  document.querySelectorAll("[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===cur));
+}
+addEventListener("scroll",syncNav,{passive:true});
 function render(){
   const nt=S.nt.books, ntDone=nt.filter(b=>b.done);
   const chRead=ntDone.reduce((a,b)=>a+b.chapters,0), chTotal=nt.reduce((a,b)=>a+b.chapters,0);
@@ -278,7 +464,10 @@ function render(){
   const monthName=m=>new Date(m+"-02T12:00:00").toLocaleDateString(undefined,{month:"long",year:"numeric"});
   const pipeLabels={applications:"Applications sent",screens:"Screens",interviews:"Interviews",offers:"Offers"};
   $("#root").innerHTML=`
-  <header><div class="hwrap"><h1>🎯 Goals</h1><nav><a href="#goals">Goals</a><a href="#bible">Bible</a><a href="#running">Running</a><a href="#job">Job</a></nav></div></header>
+  <header class="topbar"><a class="brand" href="#goals">Goals</a><nav>${navLinks()}</nav>
+  <div class="profile"><button data-act="profile" title="${esc(ME||"")}">${esc((ME||"?").slice(0,1).toUpperCase())}</button>
+  <div class="pmenu" id="pmenu" hidden><div class="who">${esc(ME||"")}</div><button data-act="logout">Log out</button></div></div></header>
+  <nav class="bottomnav">${bottomLinks()}</nav>
   <main>
   <section id="goals"><h2>Goals overview</h2>
   ${S.goals.map(g=>{const p=goalProgress(g);return`
@@ -345,8 +534,9 @@ function render(){
       <button data-act="addapp">Add application</button>
     </div>
   </section>
-  <footer>goals.rileyboughner.dev · <button data-act="logout">Log out</button></footer>
+  <footer>goals.rileyboughner.dev</footer>
   </main>`;
+  syncNav();
 }
 document.addEventListener("click",async e=>{
   const el=e.target.closest("[data-act]");if(!el)return;
@@ -363,6 +553,7 @@ document.addEventListener("click",async e=>{
     else if(a==="addapp"){const c=$("#app-company").value.trim();if(!c)return alert("Company required.");await mutate("/api/application/add",{company:c,role:$("#app-role").value.trim(),status:$("#app-status").value.trim()});}
     else if(a==="delapp"){if(confirm("Delete this application?"))await mutate("/api/application/delete",{index:+el.dataset.i});}
     else if(a==="appstatus"){const a2=S.applications[+el.dataset.i];const v=prompt("Status:",a2.status||"");if(v!==null)await mutate("/api/application/status",{index:+el.dataset.i,status:v.trim()});}
+    else if(a==="profile"){const m=$("#pmenu");if(m)m.hidden=!m.hidden;}
     else if(a==="logout"){await api("/api/logout",{});location.reload();}
   }catch(err){alert(err.message);}
 });
@@ -371,34 +562,29 @@ document.addEventListener("keydown",e=>{
     const row=e.target.closest(".addrow");if(row)row.querySelector("button").click();
   }
 });
-function authScreen(mode){
-  $("#root").innerHTML=`<div class="auth"><div class="card">
-    <h1>🎯 Goals tracker</h1>
-    <p>${mode==="setup"?"First visit: create the password for this tracker.":"Enter your password to continue."}</p>
+function authScreen(){
+  $("#root").innerHTML=`<header class="topbar"><a class="brand" href="#">Goals</a></header>
+  <div class="auth"><div class="card">
+    <h1>Goals</h1>
+    <p>Sign in with your fleet account.</p>
     <div class="err" id="err"></div>
-    <input type="password" id="pw" placeholder="Password" autocomplete="${mode==="setup"?"new-password":"current-password"}" style="width:100%;margin-bottom:10px">
-    ${mode==="setup"?`<input type="password" id="pw2" placeholder="Confirm password" autocomplete="new-password" style="width:100%;margin-bottom:10px">`:""}
-    <button id="go" style="width:100%">${mode==="setup"?"Create password":"Log in"}</button>
+    <input type="text" id="un" placeholder="Username" autocomplete="username">
+    <input type="password" id="pw" placeholder="Password" autocomplete="current-password">
+    <button id="go">Log in</button>
   </div></div>`;
   const go=async()=>{
-    const pw=$("#pw").value;
     try{
-      if(mode==="setup"){
-        if(pw.length<8)throw new Error("Use at least 8 characters.");
-        if(pw!==$("#pw2").value)throw new Error("Passwords do not match.");
-        await api("/api/setup",{password:pw});
-      }else await api("/api/login",{password:pw});
-      S=await api("/api/state");render();
+      const d=await api("/api/login",{username:$("#un").value.trim(),password:$("#pw").value});
+      ME=d.username;S=await api("/api/state");render();
     }catch(err){$("#err").textContent=err.message;}
   };
   $("#go").onclick=go;
-  document.addEventListener("keydown",e=>{if(e.key==="Enter"&&$("#pw"))go();});
+  $("#pw").addEventListener("keydown",e=>{if(e.key==="Enter")go();});
 }
 (async()=>{
   const st=await api("/api/status");
-  if(!st.setup)authScreen("setup");
-  else if(!st.authed)authScreen("login");
-  else{S=await api("/api/state");render();}
+  if(!st.authed)authScreen();
+  else{ME=st.username;S=await api("/api/state");render();}
 })();
 </script>
 </body>
@@ -432,20 +618,25 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
-    def session_cookie(self, auth):
+    def session_cookie(self, user):
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
         return (
-            f"session={make_session(auth)}; Path=/; HttpOnly; SameSite=Lax; "
+            f"goals_session={make_session(user)}; Path=/; HttpOnly; SameSite=Lax; "
             f"Max-Age={SESSION_DAYS * 86400}{secure}"
         )
 
-    def authed(self):
-        auth = load_auth()
-        if not auth:
-            return False
+    def authed_user(self):
         c = SimpleCookie(self.headers.get("Cookie") or "")
-        morsel = c.get("session")
-        return bool(morsel and check_session(auth, morsel.value))
+        morsel = c.get("goals_session")
+        return check_session(morsel.value) if morsel else None
+
+    def send_bytes(self, body, ctype):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
 
     def find_goal(self, st, goal_id):
         for g in st["goals"]:
@@ -455,66 +646,64 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- routes ----------
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            body = PAGE.encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        elif self.path == "/api/status":
-            self.send_json({"setup": load_auth() is not None, "authed": self.authed()})
-        elif self.path == "/api/health":
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            self.send_bytes(PAGE.encode(), "text/html; charset=utf-8")
+        elif path == "/api/platform-settings":
+            self.send_json(platform_settings_payload())
+        elif path == "/favicon.ico":
+            self.send_bytes(favicon_bytes(), "image/svg+xml")
+        elif path == "/manifest.webmanifest":
+            self.send_bytes(manifest_bytes(), "application/manifest+json")
+        elif path == "/api/status":
+            user = self.authed_user()
+            self.send_json({"authed": bool(user), "username": user})
+        elif path == "/api/health":
             self.send_json({"ok": True})
-        elif self.path == "/api/state":
-            if not self.authed():
+        elif path == "/api/state":
+            user = self.authed_user()
+            if not user:
                 return self.send_json({"error": "unauthorized"}, 401)
             with LOCK:
-                self.send_json(load_state())
+                self.send_json(load_state(user))
         else:
             self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
         data = self.read_json()
         path = self.path
-        if path == "/api/setup":
-            if load_auth() is not None:
-                return self.send_json({"error": "already set up"}, 400)
-            pw = str(data.get("password") or "")
-            if len(pw) < 8:
-                return self.send_json({"error": "password too short"}, 400)
-            salt = secrets.token_hex(16)
-            auth = {
-                "salt": salt,
-                "hash": hash_password(pw, salt),
-                "secret": secrets.token_hex(32),
-            }
-            os.makedirs(DATA_DIR, exist_ok=True)
-            with open(AUTH_PATH, "w") as f:
-                json.dump(auth, f)
-            with LOCK:
-                load_state()
-            return self.send_json({"ok": True}, cookie=self.session_cookie(auth))
         if path == "/api/login":
-            auth = load_auth()
-            if not auth:
-                return self.send_json({"error": "not set up"}, 400)
+            username = str(data.get("username") or "").strip()
             pw = str(data.get("password") or "")
-            if not hmac.compare_digest(hash_password(pw, auth["salt"]), auth["hash"]):
-                return self.send_json({"error": "wrong password"}, 401)
-            return self.send_json({"ok": True}, cookie=self.session_cookie(auth))
+            if not username or not pw:
+                return self.send_json({"error": "Enter your username and password."}, 400)
+            try:
+                ident = weave_verify(username, pw)
+            except RuntimeError:
+                return self.send_json(
+                    {"error": "Can't reach Weave to verify your login. Try again shortly."}, 503)
+            if not ident:
+                return self.send_json(
+                    {"error": "Wrong username/password, or no Goals access. "
+                              "Ask an admin to grant Goals in Platform settings."}, 401)
+            user = ident["username"]
+            with LOCK:
+                load_state(user)
+            return self.send_json({"ok": True, "username": user},
+                                  cookie=self.session_cookie(user))
         if path == "/api/logout":
             return self.send_json(
-                {"ok": True}, cookie="session=; Path=/; HttpOnly; Max-Age=0"
-            )
-        if not self.authed():
+                {"ok": True},
+                cookie="goals_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+        user = self.authed_user()
+        if not user:
             return self.send_json({"error": "unauthorized"}, 401)
         with LOCK:
-            st = load_state()
+            st = load_state(user)
             err = self.apply(st, path, data)
             if err:
                 return self.send_json({"error": err}, 400)
-            save_state(st)
+            save_state(user, st)
             return self.send_json(st)
 
     def apply(self, st, path, data):
@@ -604,9 +793,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     os.makedirs(DATA_DIR, exist_ok=True)
+    session_secret()
     with LOCK:
-        load_state()
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+        load_state("rileyboughner")
+    srv = ThreadingHTTPServer((BIND, PORT), Handler)
     print(f"goals tracker listening on :{PORT}, data in {DATA_DIR}", flush=True)
     srv.serve_forever()
 

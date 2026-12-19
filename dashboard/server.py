@@ -880,8 +880,8 @@ def settings_payload():
 # --------------------------------------------------------- user management
 # Weave is the identity store for the fleet. Platform manages users via
 # Weave's internal API (x-internal-secret, server-side only): create,
-# admin flag, per-app access (weave/reel/practice/beast/platform/loom).
-FLEET_APPS = ("weave", "reel", "practice", "beast", "platform", "loom")
+# admin flag, per-app access (weave/reel/practice/beast/platform/loom/goals).
+FLEET_APPS = ("weave", "reel", "practice", "beast", "platform", "loom", "goals")
 
 
 def weave_users(method, path="/api/internal/users", payload=None):
