@@ -1,4 +1,4 @@
-# Fleet on k3s (Weave, Reel, Platform, Dashboard, Beast, Practice, Loom, Goals, Photos)
+# Fleet on k3s (Weave, Reel, Platform, Dashboard, Beast, Practice, Loom, Goals, Photos, Mail, Recipes)
 
 Migrated from Docker Compose 2026-12-18. Nextcloud stays on Docker.
 
@@ -10,7 +10,7 @@ Migrated from Docker Compose 2026-12-18. Nextcloud stays on Docker.
   Nextcloud :8080, HA :8123) and keep the exact localhost ports
   cloudflared routes to (weave :5173, reel :5174, platform :8099,
   beast :4700, practice :8102,
-  loom :8105, goals :8101, photos :8106). Dashboard (S22) binds the tailnet IP
+  loom :8105, goals :8101, photos :8106, mail :8107, recipes :8108). Dashboard (S22) binds the tailnet IP
   100.124.77.118:8104, as compose did. Nothing new is LAN-exposed.
 - Data: hostPath binds to the same tank paths compose used
   (`/mnt/tank/services/<app>`, media ro). No PVC copy, no data move.
@@ -23,7 +23,7 @@ Migrated from Docker Compose 2026-12-18. Nextcloud stays on Docker.
   `import-images.sh` (`imagePullPolicy: Never`). Rebuild flow per app:
   `docker build -t <app>:<newtag> ...`, import, bump tag in manifest,
   `kubectl apply -f k8s/fleet/<app>.yaml`.
-  Python apps (Practice/Dashboard/Goals/Loom/Photos) mount `app.py` from hostPath, so code
+  Python apps (Practice/Dashboard/Goals/Loom/Photos/Mail/Recipes) mount `app.py` from hostPath, so code
   edits need only `kubectl -n fleet rollout restart deploy/<app>`.
   Platform mounts `dashboard/server.py` the same way.
 
