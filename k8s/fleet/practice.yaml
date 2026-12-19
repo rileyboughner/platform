@@ -43,7 +43,7 @@ spec:
             - {name: settings, mountPath: /app/platform-settings, readOnly: true}
       volumes:
         - name: app
-          hostPath: {path: /mnt/tank/files/projects/practice/app.py, type: File}
+          hostPath: {path: /mnt/tank/files/rileyboughner/projects/practice/app.py, type: File}
         - name: data
           hostPath: {path: /mnt/tank/services/practice, type: Directory}
         - name: settings

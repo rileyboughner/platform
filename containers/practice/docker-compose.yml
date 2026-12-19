@@ -20,7 +20,7 @@ services:
     ports:
       - "127.0.0.1:8102:8102"
     volumes:
-      - /mnt/tank/files/projects/practice/app.py:/app/app.py:ro
+      - /mnt/tank/files/rileyboughner/projects/practice/app.py:/app/app.py:ro
       - /mnt/tank/services/practice:/data
       # Platform universal fleet settings (accent/glass/radius), read-only.
       - /home/admin/.platform/containers/desk-dashboard/settings:/app/platform-settings:ro
