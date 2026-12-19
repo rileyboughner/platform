@@ -554,4 +554,4 @@ body {
 }
 #u-msg { color: var(--color-semantic-warning); font-size: 14px; min-height: 18px; margin-top: 8px; }
 
-.newadmin { display: inline-flex; align-items: center; gap: 10px; margin-right: 6px; }
+.newadmin { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
