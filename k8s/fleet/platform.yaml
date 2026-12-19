@@ -15,7 +15,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: platform
-          image: docker.io/library/dashboard:20261218
+          image: docker.io/library/dashboard:20261218-loom
           imagePullPolicy: Never
           command: ["python", "server.py"]
           workingDir: /app

@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loom
+  namespace: fleet
+  labels: {app: loom}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: loom}}
+  template:
+    metadata: {labels: {app: loom}}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        runAsUser: 1001
+        runAsGroup: 982
+        supplementalGroups: [1000]
+      containers:
+        - name: loom
+          image: docker.io/library/python@sha256:a0f2e268f2ce8f3709611a90054ec6a8ae31f6251f5896b8648b9bb99835e30a
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/app/app.py"]
+          env:
+            - {name: BIND, value: "127.0.0.1"}
+            - {name: LOOM_PORT, value: "8105"}
+            - {name: LOOM_DATA, value: /data}
+            - {name: LOOM_DOCUMENTS, value: /documents}
+            - {name: LOOM_STATIC, value: /app/static}
+            - {name: LOOM_WEAVE_URL, value: "http://127.0.0.1:4545"}
+            - {name: LOOM_PLATFORM_SETTINGS, value: /app/platform-settings/settings.json}
+            - {name: LOOM_NC_ICS_DIR, value: /data/import}
+          ports: [{containerPort: 8105}]
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          readinessProbe:
+            exec: {command: ["wget", "-qO-", "http://127.0.0.1:8105/"]}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec: {command: ["wget", "-qO-", "http://127.0.0.1:8105/"]}
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - {name: app, mountPath: /app/app.py, readOnly: true}
+            - {name: static, mountPath: /app/static, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: documents, mountPath: /documents}
+            - {name: settings, mountPath: /app/platform-settings, readOnly: true}
+      volumes:
+        - name: app
+          hostPath: {path: /home/admin/projects/loom/app.py, type: File}
+        - name: static
+          hostPath: {path: /home/admin/projects/loom/static, type: Directory}
+        - name: data
+          hostPath: {path: /mnt/tank/services/loom, type: Directory}
+        - name: documents
+          hostPath: {path: /mnt/tank/files/Documents, type: Directory}
+        - name: settings
+          hostPath: {path: /home/admin/.platform/containers/desk-dashboard/settings, type: Directory}
