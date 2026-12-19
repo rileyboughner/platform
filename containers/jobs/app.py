@@ -41,6 +41,11 @@ button{cursor:pointer}button:hover{background:#1f1f1f}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}
 .small{color:#777;font-size:12px;margin-top:16px}
 .stats{display:flex;gap:12px;margin-bottom:24px;flex-wrap:wrap}
+.goal{background:#121212;border:1px solid #232323;border-radius:12px;padding:18px 20px;margin-bottom:24px}
+.goal .big{font-size:40px;font-weight:700;letter-spacing:-.02em}
+.goal .big span{color:#1ed760}
+.bar{height:10px;background:#1c1c1c;border-radius:999px;overflow:hidden;margin:12px 0 8px}
+.bar i{display:block;height:100%;background:#1ed760;border-radius:999px;transition:width .6s}
 .stat{background:#121212;border:1px solid #232323;border-radius:12px;padding:14px 20px}
 .stat .v{font-size:24px;font-weight:650}.stat .l{color:#8a8a8a;font-size:11px;text-transform:uppercase;letter-spacing:.08em}</style></head><body>
 <h1>Job applications</h1><div class=sub>Platform / DevSecOps · graduating May 2027</div><div id=app></div>
@@ -55,7 +60,11 @@ if(F!=="all")a=a.filter(x=>cls2(x)===F);
 if(Q)a=a.filter(x=>JSON.stringify(x).toLowerCase().includes(Q));
 a.sort((x,y)=>String(x[SK]||"").localeCompare(String(y[SK]||""))*SD);
 const all=S.applications;
-document.querySelector("#app").innerHTML=`<div class=stats>
+const GOAL=2500,sub=all.filter(x=>x.date).length,left=Math.max(0,GOAL-sub),pct=(sub/GOAL*100);
+document.querySelector("#app").innerHTML=`<div class=goal><div class=l style="color:#8a8a8a;font-size:11px;text-transform:uppercase;letter-spacing:.08em">Countdown to 2,500 applications</div>
+<div class=big><span>${left.toLocaleString()}</span> to go</div>
+<div class=bar><i style="width:${Math.max(pct,0.4)}%"></i></div>
+<div class=muted style="font-size:13px">${sub.toLocaleString()} of 2,500 submitted · ${pct.toFixed(1)}%</div></div><div class=stats>
 <div class=stat><div class=v>${all.filter(x=>x.date).length}</div><div class=l>Submitted</div></div>
 <div class=stat><div class=v>${all.length}</div><div class=l>Tracked</div></div>
 <div class=stat><div class=v>${all.filter(x=>!x.date).length}</div><div class=l>In queue</div></div></div>
