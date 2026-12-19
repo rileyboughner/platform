@@ -16,7 +16,7 @@ services:
     volumes:
       - ${SERVICE_DIRECTORY}/radicale/data:/var/lib/radicale
       - ${SERVICE_DIRECTORY}/radicale/config:/etc/radicale:ro
-    restart: unless-stopped
+    restart: "no"
 
 networks:
   proxy_net:

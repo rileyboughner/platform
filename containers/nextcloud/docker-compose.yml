@@ -9,7 +9,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
-    restart: unless-stopped
+    restart: "no"
     ports:
       - "127.0.0.1:8080:80"
     volumes:
@@ -38,7 +38,7 @@ services:
     image: postgres@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585 # pinned 2026-12-17 (was 16-alpine, running 16.16; version tag digest differed)
     container_name: nextcloud-db
     mem_limit: 1g
-    restart: unless-stopped
+    restart: "no"
     volumes:
       - ${SERVICE_DIRECTORY}/nextcloud/db:/var/lib/postgresql/data
     environment:
@@ -62,7 +62,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-    restart: unless-stopped
+    restart: "no"
     networks:
       - nextcloud-net
 

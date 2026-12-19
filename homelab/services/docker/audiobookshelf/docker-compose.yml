@@ -20,7 +20,7 @@ services:
       - ${SERVICE_DIRECTORY}/audiobookshelf/metadata:/metadata
     environment:
       - TZ=America/New_York
-    restart: unless-stopped
+    restart: "no"
 
 networks:
   proxy_net:
