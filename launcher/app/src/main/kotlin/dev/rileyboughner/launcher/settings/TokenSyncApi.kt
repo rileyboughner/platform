@@ -10,7 +10,7 @@ import java.net.URL
 /**
  * Raw stdlib-HTTP client for the launcher token server
  * (`dotfiles/scripts/launcher-tokens/token-server.py`): `GET /tokens`
- * returns the tokens the server holds (Home Assistant, Todoist, Jellyfin
+ * returns the tokens the server holds (Home Assistant, Todoist, Jellyfin, Loom
  * — only the files actually present), so Settings never needs a
  * hand-pasted token per device. Plain HTTP on the private networks only,
  * same posture as the theme-sync hub.
@@ -39,6 +39,7 @@ object TokenSyncApi {
         val homeAssistantToken: String?,
         val todoistToken: String?,
         val jellyfinApiKey: String?,
+        val loomAppPassword: String?,
     )
 
     /** First candidate that answers `GET /tokens`, in LAN-then-tailnet order; null if neither does. */
@@ -65,6 +66,7 @@ object TokenSyncApi {
                 homeAssistantToken = json.optString("homeAssistantToken", "").takeIf { it.isNotBlank() },
                 todoistToken = json.optString("todoistToken", "").takeIf { it.isNotBlank() },
                 jellyfinApiKey = json.optString("jellyfinApiKey", "").takeIf { it.isNotBlank() },
+                loomAppPassword = json.optString("loomAppPassword", "").takeIf { it.isNotBlank() },
             )
         } finally {
             connection.disconnect()

@@ -54,8 +54,8 @@ android {
         applicationId = "dev.rileyboughner.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 27
-        versionName = "0.25.1"
+        versionCode = 29
+        versionName = "0.26.1"
 
         // Compiled-in Settings defaults for Riley's own API keys, so he
         // doesn't have to type them into the Settings screen by hand. The
@@ -72,6 +72,11 @@ android {
             "String",
             "DEFAULT_HOME_ASSISTANT_TOKEN",
             "\"${(System.getenv("LAUNCHER_HOME_ASSISTANT_TOKEN") ?: "").replace("\"", "\\\"")}\"",
+        )
+        buildConfigField(
+            "String",
+            "DEFAULT_LOOM_APP_PASSWORD",
+            "\"${(System.getenv("LAUNCHER_LOOM_APP_PASSWORD") ?: "").replace("\"", "\\\"")}\"",
         )
         buildConfigField(
             "String",

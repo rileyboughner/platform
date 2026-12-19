@@ -18,7 +18,7 @@ class CalendarRepository(private val context: Context) {
         val now = System.currentTimeMillis()
         val end = now + TimeUnit.DAYS.toMillis(windowDays.toLong())
 
-        // Calendar colors, keyed by calendar id. DAVx5 syncs the Nextcloud
+        // Calendar colors, keyed by calendar id. DAVx5 syncs the Loom
         // color into CALENDAR_COLOR, so this is where the color-coding comes
         // from. Queried once per call (only a handful of calendars exist).
         val colorByCalendarId = mutableMapOf<Long, Int>()

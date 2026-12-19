@@ -63,7 +63,7 @@ import java.time.format.DateTimeFormatter
  * The Calendar page (right of Apps in the pager). Requests `READ_CALENDAR`
  * the first time this page is shown; shows a plain explanation if denied.
  * Read-only — no event creation or editing anywhere here; tapping an event
- * opens it in the Nextcloud Calendar web app at that day (falling back to
+ * opens it in Loom Calendar (falling back to
  * the system calendar app if the browser can't handle it), and swiping
  * down from the top of the list opens the calendar app's main view. The
  * "Today only" / "All events" filter is owned entirely by the tappable
@@ -226,7 +226,7 @@ private fun EventRow(event: CalendarEvent, onClick: () -> Unit, modifier: Modifi
             .padding(horizontal = 24.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Small dot in the event's calendar color (synced from Nextcloud via
+        // Small dot in the event's calendar color (synced from Loom via DAVx5
         // DAVx5); falls back to the theme outline when the provider has none.
         Box(
             modifier = Modifier
@@ -263,11 +263,11 @@ private fun EmptyCalendarState(message: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Nextcloud Calendar web app, day view for a given date (YYYY-MM-DD). */
-private const val NEXTCLOUD_CALENDAR_DAY_URL = "https://cloud.rileyboughner.dev/apps/calendar/timeGridDay"
+/** Loom Calendar (hash-routed view; no per-day deep link yet). */
+private const val LOOM_CALENDAR_URL = "https://loom.rileyboughner.dev/#calendar"
 
 /**
- * Opens the event in the Nextcloud Calendar web app at the event's day
+ * Opens Loom Calendar
  * (day view, `.../apps/calendar/timeGridDay/YYYY-MM-DD`) — there is no
  * stable per-event deep link, so the day view is the target. Attempts
  * `startActivity` directly and catches [ActivityNotFoundException] rather
@@ -280,7 +280,7 @@ private const val NEXTCLOUD_CALENDAR_DAY_URL = "https://cloud.rileyboughner.dev/
  */
 private fun openCalendarEvent(context: Context, event: CalendarEvent) {
     val day = eventDay(event).format(DateTimeFormatter.ISO_LOCAL_DATE)
-    val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("$NEXTCLOUD_CALENDAR_DAY_URL/$day"))
+    val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(LOOM_CALENDAR_URL))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         context.startActivity(webIntent)

@@ -48,8 +48,8 @@ import kotlinx.coroutines.launch
 
 data class SettingsFields(
     val todoistToken: String,
-    val nextcloudUsername: String,
-    val nextcloudAppPassword: String,
+    val loomUsername: String,
+    val loomAppPassword: String,
     val jellyfinServerUrl: String,
     val jellyfinApiKey: String,
     val homeAssistantServerUrl: String,
@@ -88,8 +88,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var todoistToken by rememberSaveable { mutableStateOf(initialFields.todoistToken) }
-    var nextcloudUsername by rememberSaveable { mutableStateOf(initialFields.nextcloudUsername) }
-    var nextcloudAppPassword by rememberSaveable { mutableStateOf(initialFields.nextcloudAppPassword) }
+    var loomUsername by rememberSaveable { mutableStateOf(initialFields.loomUsername) }
+    var loomAppPassword by rememberSaveable { mutableStateOf(initialFields.loomAppPassword) }
     var jellyfinServerUrl by rememberSaveable { mutableStateOf(initialFields.jellyfinServerUrl) }
     var jellyfinApiKey by rememberSaveable { mutableStateOf(initialFields.jellyfinApiKey) }
     var homeAssistantServerUrl by rememberSaveable { mutableStateOf(initialFields.homeAssistantServerUrl) }
@@ -221,16 +221,16 @@ fun SettingsScreen(
             SubSectionLabel(text = "Todoist (Settings → Integrations → Developer)")
             LabeledField(label = "Todoist API token", value = todoistToken, onValueChange = { todoistToken = it })
 
-            SubSectionLabel(text = "Nextcloud Tasks — the Todo page reads from here (Nextcloud → Settings → Security → App passwords to generate one)")
+            SubSectionLabel(text = "Loom Tasks — the Todo page reads from here (app password: Loom profile Sync, or Sync tokens from server below)")
             LabeledField(
-                label = "Nextcloud username",
-                value = nextcloudUsername,
-                onValueChange = { nextcloudUsername = it },
+                label = "Loom username",
+                value = loomUsername,
+                onValueChange = { loomUsername = it },
             )
             LabeledField(
-                label = "Nextcloud app password",
-                value = nextcloudAppPassword,
-                onValueChange = { nextcloudAppPassword = it },
+                label = "Loom app password",
+                value = loomAppPassword,
+                onValueChange = { loomAppPassword = it },
             )
 
             SubSectionLabel(text = "Jellyfin (dashboard → API Keys)")
@@ -279,9 +279,10 @@ fun SettingsScreen(
                             result.homeAssistantToken?.let { homeAssistantToken = it; filled++ }
                             result.todoistToken?.let { todoistToken = it; filled++ }
                             result.jellyfinApiKey?.let { jellyfinApiKey = it; filled++ }
+                            result.loomAppPassword?.let { loomAppPassword = it; filled++ }
                             tokenSyncStatus = when {
-                                filled == 3 -> "Synced all 3 tokens — tap Save to keep them"
-                                filled > 0 -> "Synced $filled of 3 tokens (the rest aren't on the server yet) — tap Save to keep them"
+                                filled == 4 -> "Synced all 4 tokens — tap Save to keep them"
+                                filled > 0 -> "Synced $filled of 4 tokens (the rest aren't on the server yet) — tap Save to keep them"
                                 else -> "No tokens on the server yet"
                             }
                         }
@@ -413,8 +414,8 @@ fun SettingsScreen(
                 onSave(
                     SettingsFields(
                         todoistToken = todoistToken,
-                        nextcloudUsername = nextcloudUsername,
-                        nextcloudAppPassword = nextcloudAppPassword,
+                        loomUsername = loomUsername,
+                        loomAppPassword = loomAppPassword,
                         jellyfinServerUrl = jellyfinServerUrl,
                         jellyfinApiKey = jellyfinApiKey,
                         homeAssistantServerUrl = homeAssistantServerUrl,

@@ -74,8 +74,8 @@ class SettingsActivity : ComponentActivity() {
                     SettingsScreen(
                         initialFields = SettingsFields(
                             todoistToken = settingsRepository.getTodoistToken() ?: "",
-                            nextcloudUsername = settingsRepository.getNextcloudUsername() ?: "",
-                            nextcloudAppPassword = settingsRepository.getNextcloudAppPassword() ?: "",
+                            loomUsername = settingsRepository.getLoomUsername(),
+                            loomAppPassword = settingsRepository.getLoomAppPassword() ?: "",
                             jellyfinServerUrl = settingsRepository.getJellyfinServerUrl(),
                             jellyfinApiKey = settingsRepository.getJellyfinApiKey() ?: "",
                             homeAssistantServerUrl = settingsRepository.getHomeAssistantServerUrl(),
@@ -93,8 +93,8 @@ class SettingsActivity : ComponentActivity() {
                         ),
                         onSave = { fields ->
                             settingsRepository.setTodoistToken(fields.todoistToken)
-                            settingsRepository.setNextcloudUsername(fields.nextcloudUsername)
-                            settingsRepository.setNextcloudAppPassword(fields.nextcloudAppPassword)
+                            settingsRepository.setLoomUsername(fields.loomUsername)
+                            settingsRepository.setLoomAppPassword(fields.loomAppPassword)
                             settingsRepository.setJellyfinServerUrl(fields.jellyfinServerUrl)
                             settingsRepository.setJellyfinApiKey(fields.jellyfinApiKey)
                             settingsRepository.setHomeAssistantServerUrl(fields.homeAssistantServerUrl)

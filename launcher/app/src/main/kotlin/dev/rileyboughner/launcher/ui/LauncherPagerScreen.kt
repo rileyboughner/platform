@@ -32,7 +32,7 @@ import dev.rileyboughner.launcher.duolingo.DuolingoRepository
 import dev.rileyboughner.launcher.weather.WeatherRepository
 import dev.rileyboughner.launcher.homeassistant.HomeAssistantRepository
 import dev.rileyboughner.launcher.jellyfin.JellyfinRepository
-import dev.rileyboughner.launcher.nextcloud.NextcloudTasksRepository
+import dev.rileyboughner.launcher.loom.LoomTasksRepository
 import dev.rileyboughner.launcher.settings.SettingsRepository
 import kotlinx.coroutines.launch
 
@@ -56,7 +56,7 @@ private const val PAGE_COUNT = 5
 fun LauncherPagerScreen(
     appListRepository: AppListRepository,
     calendarRepository: CalendarRepository,
-    nextcloudTasksRepository: NextcloudTasksRepository,
+    loomTasksRepository: LoomTasksRepository,
     jellyfinRepository: JellyfinRepository,
     homeAssistantRepository: HomeAssistantRepository,
     dashboardRepository: DashboardRepository,
@@ -95,7 +95,7 @@ fun LauncherPagerScreen(
                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
                 )
                 PAGE_TODO -> TodoScreen(
-                    nextcloudTasksRepository,
+                    loomTasksRepository,
                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
                 )
             }

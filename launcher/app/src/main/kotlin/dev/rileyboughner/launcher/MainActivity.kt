@@ -35,10 +35,13 @@ import dev.rileyboughner.launcher.homeassistant.HomeAssistantRepository
 import dev.rileyboughner.launcher.jellyfin.JellyfinRepository
 import dev.rileyboughner.launcher.settings.SettingsActivity
 import dev.rileyboughner.launcher.settings.SettingsRepository
+import dev.rileyboughner.launcher.settings.TokenSyncApi
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import dev.rileyboughner.launcher.theme.MonoLauncherTheme
 import dev.rileyboughner.launcher.theme.ThemeSyncPoller
 import dev.rileyboughner.launcher.theme.ThemeSyncRepository
-import dev.rileyboughner.launcher.nextcloud.NextcloudTasksRepository
+import dev.rileyboughner.launcher.loom.LoomTasksRepository
 import dev.rileyboughner.launcher.theme.paletteFor
 import dev.rileyboughner.launcher.weather.WeatherRepository
 import dev.rileyboughner.launcher.ui.LauncherPagerScreen
@@ -58,10 +61,10 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var appListRepository: AppListRepository
     private lateinit var calendarRepository: CalendarRepository
-    // The Todo page reads from Nextcloud Tasks now; the Todoist repository
+    // The Todo page reads from Loom Tasks now; the Todoist repository
     // (todoist/ package) is retained as a fallback and is no longer wired
     // into the pager.
-    private lateinit var nextcloudTasksRepository: NextcloudTasksRepository
+    private lateinit var loomTasksRepository: LoomTasksRepository
     private lateinit var jellyfinRepository: JellyfinRepository
     private lateinit var homeAssistantRepository: HomeAssistantRepository
     private lateinit var dashboardRepository: DashboardRepository
@@ -80,7 +83,16 @@ class MainActivity : ComponentActivity() {
         val settingsRepository = SettingsRepository(applicationContext)
         appListRepository = AppListRepository(applicationContext)
         calendarRepository = CalendarRepository(applicationContext)
-        nextcloudTasksRepository = NextcloudTasksRepository(settingsRepository)
+        settingsRepository.migrateBakedLoomAppPasswordIfNeeded()
+        // Pull the Loom app password from the token server when reachable
+        // (LAN/tailnet) so it stays current without Riley pasting it;
+        // failure keeps whatever is already saved.
+        lifecycleScope.launch {
+            TokenSyncApi.fetchTokens()?.loomAppPassword?.let {
+                settingsRepository.setLoomAppPassword(it)
+            }
+        }
+        loomTasksRepository = LoomTasksRepository(settingsRepository)
         jellyfinRepository = JellyfinRepository(settingsRepository)
         homeAssistantRepository = HomeAssistantRepository(settingsRepository)
         dashboardRepository = DashboardRepository()
@@ -112,7 +124,7 @@ class MainActivity : ComponentActivity() {
                 LauncherPagerScreen(
                     appListRepository = appListRepository,
                     calendarRepository = calendarRepository,
-                    nextcloudTasksRepository = nextcloudTasksRepository,
+                    loomTasksRepository = loomTasksRepository,
                     jellyfinRepository = jellyfinRepository,
                     homeAssistantRepository = homeAssistantRepository,
                     dashboardRepository = dashboardRepository,

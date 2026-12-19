@@ -71,23 +71,32 @@ class SettingsRepository(context: Context) {
         prefs.edit().putString(KEY_TODOIST_TOKEN, token.trim()).apply()
     }
 
-    // Nextcloud Tasks (CalDAV VTODO) credentials for the Todo page — see
-    // dev.rileyboughner.launcher.nextcloud.NextcloudTasksRepository. Riley
-    // enters both himself (the app password is generated in the Nextcloud
-    // web UI under Settings → Security → App passwords); there is no
-    // BuildConfig default here and no token is ever baked into a build.
-    fun getNextcloudUsername(): String? =
-        prefs.getString(KEY_NEXTCLOUD_USERNAME, null)?.takeIf { it.isNotBlank() }
+    // Loom Tasks (CalDAV VTODO) credentials for the Todo page — see
+    // dev.rileyboughner.launcher.loom.LoomTasksRepository. The app
+    // password is created in Loom (profile -> Sync) and reaches the
+    // phone via the token server / a compiled-in default for Riley's
+    // own ADB builds (migrateBakedLoomAppPasswordIfNeeded), so he never
+    // has to paste it. Settings can still override both fields.
+    fun getLoomUsername(): String =
+        prefs.getString(KEY_LOOM_USERNAME, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_LOOM_USERNAME
 
-    fun setNextcloudUsername(username: String) {
-        prefs.edit().putString(KEY_NEXTCLOUD_USERNAME, username.trim()).apply()
+    fun setLoomUsername(username: String) {
+        prefs.edit().putString(KEY_LOOM_USERNAME, username.trim()).apply()
     }
 
-    fun getNextcloudAppPassword(): String? =
-        prefs.getString(KEY_NEXTCLOUD_APP_PASSWORD, null)?.takeIf { it.isNotBlank() }
+    fun getLoomAppPassword(): String? =
+        prefs.getString(KEY_LOOM_APP_PASSWORD, null)?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.DEFAULT_LOOM_APP_PASSWORD.takeIf { it.isNotBlank() }
 
-    fun setNextcloudAppPassword(appPassword: String) {
-        prefs.edit().putString(KEY_NEXTCLOUD_APP_PASSWORD, appPassword.trim()).apply()
+    fun setLoomAppPassword(appPassword: String) {
+        prefs.edit().putString(KEY_LOOM_APP_PASSWORD, appPassword.trim()).apply()
+    }
+
+    /** Same one-time baked-default migration as the Home Assistant token. */
+    fun migrateBakedLoomAppPasswordIfNeeded() {
+        if (prefs.getString(KEY_LOOM_APP_PASSWORD, null)?.isNotBlank() == true) return
+        val baked = BuildConfig.DEFAULT_LOOM_APP_PASSWORD.takeIf { it.isNotBlank() } ?: return
+        prefs.edit().putString(KEY_LOOM_APP_PASSWORD, baked).apply()
     }
 
     fun getJellyfinServerUrl(): String =
@@ -315,8 +324,8 @@ class SettingsRepository(context: Context) {
     companion object {
         private const val PREFS_FILE_NAME = "launcher_secure_settings"
         private const val KEY_TODOIST_TOKEN = "todoist_api_token"
-        private const val KEY_NEXTCLOUD_USERNAME = "nextcloud_username"
-        private const val KEY_NEXTCLOUD_APP_PASSWORD = "nextcloud_app_password"
+        private const val KEY_LOOM_USERNAME = "loom_username"
+        private const val KEY_LOOM_APP_PASSWORD = "loom_app_password"
         private const val KEY_JELLYFIN_SERVER_URL = "jellyfin_server_url"
         private const val KEY_JELLYFIN_API_KEY = "jellyfin_api_key"
         private const val KEY_HOME_ASSISTANT_SERVER_URL = "home_assistant_server_url"
@@ -339,6 +348,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_SYNC_LAST_APPLIED_VERSION = "theme_sync_last_applied_version"
 
         const val DEFAULT_HOME_ASSISTANT_URL = "https://home.rileyboughner.dev"
+        const val DEFAULT_LOOM_USERNAME = "rileyboughner"
         const val DEFAULT_JELLYFIN_SERVER_URL = "https://media.rileyboughner.dev"
     }
 }

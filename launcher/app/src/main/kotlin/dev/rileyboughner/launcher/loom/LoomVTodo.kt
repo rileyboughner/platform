@@ -1,4 +1,4 @@
-package dev.rileyboughner.launcher.nextcloud
+package dev.rileyboughner.launcher.loom
 
 import java.time.Instant
 import java.time.LocalDate
@@ -6,13 +6,13 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
- * Parses one VTODO's VCALENDAR text into a [NextcloudTask], or null when
+ * Parses one VTODO's VCALENDAR text into a [LoomTask], or null when
  * the text has no usable VTODO (missing UID or SUMMARY). Only the fields
  * the Todo page uses are read: SUMMARY, DUE, DESCRIPTION, STATUS, RRULE.
  * Recurrences are not expanded — a VTODO with an RRULE is returned as a
- * single task with [NextcloudTask.isRecurring] set.
+ * single task with [LoomTask.isRecurring] set.
  */
-internal fun parseVTodo(calendarData: String, href: String): NextcloudTask? {
+internal fun parseVTodo(calendarData: String, href: String): LoomTask? {
     // Unfold: a line starting with a space/tab continues the previous line.
     val unfolded = calendarData
         .replace(Regex("\r\n[ \t]"), "")
@@ -35,7 +35,7 @@ internal fun parseVTodo(calendarData: String, href: String): NextcloudTask? {
     }
     val uid = props["UID"] ?: return null
     val title = props["SUMMARY"]?.takeIf { it.isNotBlank() } ?: return null
-    return NextcloudTask(
+    return LoomTask(
         uid = uid,
         href = href,
         title = title,
@@ -75,7 +75,7 @@ private val utcTimestampFormatter: DateTimeFormatter =
  * property (UID, SUMMARY, DUE, RRULE, ...) is left untouched, and folded
  * continuation lines are passed through unchanged.
  */
-internal fun markCompletedIcs(task: NextcloudTask): String {
+internal fun markCompletedIcs(task: LoomTask): String {
     val now = utcTimestampFormatter.format(Instant.now())
     val out = mutableListOf<String>()
     var inVtodo = false
