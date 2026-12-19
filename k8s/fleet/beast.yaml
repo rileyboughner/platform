@@ -15,7 +15,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: beast
-          image: docker.io/library/beast:20261218-k8s
+          image: docker.io/library/beast:20261219-gestures
           imagePullPolicy: Never
           env:
             - {name: BIND, value: "127.0.0.1"}
