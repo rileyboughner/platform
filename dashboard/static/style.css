@@ -555,3 +555,7 @@ body {
 #u-msg { color: var(--color-semantic-warning); font-size: 14px; min-height: 18px; margin-top: 8px; }
 
 .newadmin { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
+
+/* Mobile gestures: custom pull-to-refresh; card swipe targets. */
+body { overscroll-behavior-y: contain; }
+.card { scroll-margin-top: 12px; }
