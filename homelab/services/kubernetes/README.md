@@ -13,7 +13,7 @@ all and monitoring's values file was a stub.
 
 | Workload | Namespace | How it's defined | Exposure |
 |---|---|---|---|
-| authentik (SSO for Grafana etc.) | `authentik` | Helm chart `authentik` **2026.11.1** (appVersion 2026.11.1), release rev 3; `authentik/values.yaml` | NodePort 30900 (http) / 30443 (https) |
+| authentik (SSO for Grafana etc.) — **DOWN since 2026-12-18, scaled 0/0 (server+worker+postgres), data/PVC/Helm release kept; restore: kubectl -n authentik scale deploy/authentik-server deploy/authentik-worker statefulset/authentik-postgresql --replicas=1** | `authentik` | Helm chart `authentik` **2026.11.1** (appVersion 2026.11.1), release rev 3; `authentik/values.yaml` | NodePort 30900 (http) / 30443 (https) |
 | monitoring (Prometheus, Grafana, Alertmanager, node-exporter, kube-state-metrics) | `monitoring` | Helm chart `kube-prometheus-stack` **92.3.1** (appVersion v0.94.1), release rev 8; `monitoring/values.yaml` + `grafana-nodeport.yaml` + dashboard JSON | Grafana NodePort 30300 |
 | jellyfin | `jellyfin` | Raw manifests in `jellyfin/` (Deployment+Service, manual PV/PVC: config `/mnt/tank/config/jellyfin`, media `/mnt/tank/media` ro) | NodePort 30960 |
 
