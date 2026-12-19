@@ -15,7 +15,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: reel-server
-          image: docker.io/library/reel-server:20261218-k8s
+          image: docker.io/library/reel-server:20261218-per-user
           imagePullPolicy: Never
           envFrom:
             - secretRef: {name: reel-env}
@@ -23,7 +23,7 @@ spec:
             - {name: BIND, value: "127.0.0.1"}
             - {name: PORT, value: "4546"}
             - {name: RUST_LOG, value: info}
-            - {name: REEL_INTERNAL_USER, value: admin}
+            - {name: REEL_INTERNAL_USER, value: rileyboughner}
             - {name: SEERR_BASE_URL, value: "http://127.0.0.1:5055"}
             - {name: NTFY_BASE_URL, value: "http://127.0.0.1:8083"}
             - {name: NTFY_TOPIC, value: server-alerts}

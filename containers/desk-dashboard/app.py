@@ -67,12 +67,11 @@ REEL_URL = os.environ.get("REEL_URL", "http://reel-reel-server-1:4533").rstrip("
 REEL_SECRET = os.environ.get("REEL_INTERNAL_SECRET", "").strip()
 HLS_JS = os.environ.get("HLS_JS_PATH", "/app/vendor/hls.min.js")
 REEL_DB = os.environ.get("REEL_DB", "/data/reel/reel.db")
-# Riley has two Reel/Weave accounts and watches as "admin" (verified
-# live 2026-12-18) while other state sits under "rileyboughner".
-# Selection must be latest activity across both, or a stale row under
-# the internal-secret user wins over what he is actually watching.
+# Riley is "rileyboughner"; "admin" is a separate account with its
+# own state (2026-12-18). The dashboard only ever shows Riley's
+# rileyboughner Reel state, never admin's.
 REEL_USERS = tuple(u.strip() for u in os.environ.get(
-    "REEL_USERS", "admin,rileyboughner").split(",") if u.strip())
+    "REEL_USERS", "rileyboughner").split(",") if u.strip())
 THEME_HUB = os.environ.get("THEME_HUB_URL", "http://100.124.77.118:8765").rstrip("/")
 # Host firewall blocks container->host hub access, so a host user timer
 # (desk-dashboard-theme-sync) mirrors hub /state into this file every 30s.
@@ -1256,7 +1255,7 @@ def _age_secs(ts):
 
 
 def _reel_user_ids():
-    """Riley's Reel user ids (both aliases), cached 5 min: the watch
+    """Riley's Reel user id(s) (rileyboughner), cached 5 min: the watch
     poll runs every 800ms and the ids never change in practice."""
     def fetch():
         con = sqlite3.connect(f"file:{WEAVE_DB}?mode=ro", uri=True, timeout=5)
@@ -1270,10 +1269,9 @@ def _reel_user_ids():
 
 
 def _watching_from_db():
-    """Latest watch_state across Riley's Reel accounts, read-only SQLite
-    (same pattern as Weave now-playing). This is the selection source of
-    truth: whichever account he is actually watching under, latest
-    updated_at wins. Returns item dict or None; raises on DB errors."""
+    """Latest watch_state for Riley's rileyboughner Reel account,
+    read-only SQLite (same pattern as Weave now-playing). Returns item
+    dict or None; raises on DB errors."""
     user_ids = _reel_user_ids()
     if not user_ids:
         return None
@@ -1347,7 +1345,7 @@ def get_watching():
 
 
 def _handoff_from_db():
-    """Latest playback_handoff row across Riley's accounts, or None.
+    """Latest playback_handoff row for Riley's account, or None.
     Table may not exist until Reel server migrates; then no handoff."""
     try:
         user_ids = _reel_user_ids()
