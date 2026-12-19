@@ -567,7 +567,7 @@ function closeSettings() {
   document.getElementById("settings").classList.remove("open");
 }
 
-const FLEET = ["weave", "reel", "practice", "beast", "platform", "loom", "goals", "photos", "mail", "recipes"];
+const FLEET = ["weave", "reel", "practice", "beast", "platform", "loom", "goals", "photos", "mail", "recipes", "forge"];
 let USERS = [], newApps = new Set(["weave"]), newAdmin = false;
 function uMsg(m) { document.getElementById("u-msg").textContent = m || ""; }
 
