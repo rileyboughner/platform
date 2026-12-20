@@ -90,8 +90,8 @@ process_tracking = false
 lazy = true
 
 [scratchpads.calendar]
-command = "vivaldi --app=https://loom.rileyboughner.dev/calendar#calendar"
-class = "vivaldi-loom.rileyboughner.dev__calendar-Default"
+command = "vivaldi --app=https://calendar.rileyboughner.dev"
+class = "vivaldi-calendar.rileyboughner.dev__-Default"
 size = "92% 92%"
 position = "4% 40px"
 animation = ""
@@ -99,8 +99,8 @@ process_tracking = false
 lazy = true
 
 [scratchpads.todos]
-command = "vivaldi --app=https://loom.rileyboughner.dev/tasks#tasks"
-class = "vivaldi-loom.rileyboughner.dev__tasks-Default"
+command = "vivaldi --app=https://tasks.rileyboughner.dev"
+class = "vivaldi-tasks.rileyboughner.dev__-Default"
 size = "92% 92%"
 position = "4% 40px"
 animation = ""
