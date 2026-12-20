@@ -1,5 +1,6 @@
 package dev.rileyboughner.warp
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -7,7 +8,10 @@ import android.media.MediaMetadata
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Bundle
-import android.provider.Settings
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -23,7 +27,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,10 +38,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -49,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,17 +76,44 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private val BG = Color(0xFF121212)
 private val MUTED = Color(0xFFA7A7A7)
 
+/** Swipe pages, left to right. Null url = native main page. */
+private data class WarpPage(val name: String, val url: String?)
+
+private val PAGES = listOf(
+    // Native custom HA frontend, not stock HA UI.
+    WarpPage("Home Assistant", null),
+    WarpPage("Main", null),
+    WarpPage("Calendar", "https://calendar.rileyboughner.dev"),
+    WarpPage("Todo", "https://tasks.rileyboughner.dev"),
+    WarpPage("Inbox", "https://inbox.rileyboughner.dev"),
+    WarpPage("Dashboard", "https://dashboard.rileyboughner.dev"),
+)
+private const val MAIN_PAGE = 1
+
+/** Bumped on every HOME press so the pager returns to Main. */
+object HomeSignal {
+    val count = androidx.compose.runtime.mutableStateOf(0)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CookieManager.getInstance().setAcceptCookie(true)
         setContent { WarpApp() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        HomeSignal.count.value++
     }
 }
 
@@ -113,6 +148,23 @@ fun expandNotifications(ctx: Context) {
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
+fun makeWebView(ctx: Context, url: String): WebView {
+    val web = WebView(ctx)
+    web.settings.javaScriptEnabled = true
+    web.settings.domStorageEnabled = true
+    web.settings.mediaPlaybackRequiresUserGesture = false
+    web.settings.useWideViewPort = true
+    web.settings.loadWithOverviewMode = true
+    web.setBackgroundColor(android.graphics.Color.parseColor("#121212"))
+    CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+    web.webViewClient = WebViewClient()
+    web.webChromeClient = WebChromeClient()
+    web.loadUrl(url)
+    return web
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WarpApp() {
     val ctx = LocalContext.current
@@ -123,6 +175,18 @@ fun WarpApp() {
     var query by remember { mutableStateOf("") }
     var nowPlaying by remember { mutableStateOf<NowPlaying?>(null) }
     var tick by remember { mutableStateOf(0) }
+    var overlayUrl by remember { mutableStateOf<String?>(null) }
+    var signInOpen by remember { mutableStateOf(false) }
+    var ssoUser by remember { mutableStateOf(Sso.signedInUser(ctx)) }
+    LaunchedEffect(ssoUser) {
+        val prefs2 = ctx.getSharedPreferences("warp", Context.MODE_PRIVATE)
+        UniversalSearch.weaveToken = prefs2.getString("weave_token", null)
+        UniversalSearch.reelToken = prefs2.getString("reel_token", null)
+    }
+    val scope = rememberCoroutineScope()
+    val pager = rememberPagerState(initialPage = MAIN_PAGE) { PAGES.size }
+    // One kept-alive WebView per web page: session + scroll survive swipes.
+    val webViews = remember { HashMap<String, WebView>() }
 
     val prefs = remember { ctx.getSharedPreferences("warp", Context.MODE_PRIVATE) }
     var dock by remember {
@@ -131,9 +195,7 @@ fun WarpApp() {
         )
     }
 
-    LaunchedEffect(Unit) {
-        apps = Fleet.loadApps(ctx)
-    }
+    LaunchedEffect(Unit) { apps = Fleet.loadApps(ctx) }
     LaunchedEffect(Unit) {
         while (true) {
             theme = Fleet.fetchTheme(ctx)
@@ -150,39 +212,84 @@ fun WarpApp() {
         }
     }
 
+    LaunchedEffect(HomeSignal.count.value) {
+        if (HomeSignal.count.value > 0) {
+            drawerOpen = false
+            query = ""
+            overlayUrl = null
+            pager.animateScrollToPage(MAIN_PAGE)
+        }
+    }
+
+    BackHandler(enabled = overlayUrl != null) { overlayUrl = null }
     BackHandler(enabled = drawerOpen) {
         drawerOpen = false
         query = ""
+    }
+    BackHandler(
+        enabled = overlayUrl == null && !drawerOpen &&
+            pager.currentPage != MAIN_PAGE,
+    ) {
+        scope.launch { pager.animateScrollToPage(MAIN_PAGE) }
     }
 
     val radius = theme.radius.coerceIn(0, 24).dp
     val glass = Color.White.copy(alpha = theme.glass.coerceIn(0.03f, 0.3f))
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        theme.accent.copy(alpha = 0.10f),
-                        BG,
-                    ),
-                    radius = 1400f,
-                ),
-            ),
-    ) {
-        HomeScreen(
-            theme = theme,
-            glass = glass,
-            radius = radius,
-            glance = glance,
-            nowPlaying = nowPlaying,
-            apps = apps,
-            dock = dock,
-            tick = tick,
-            onOpenDrawer = { drawerOpen = true },
-            onSwipeDown = { expandNotifications(ctx) },
-        )
+    Box(modifier = Modifier.fillMaxSize().background(BG)) {
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize(),
+            beyondBoundsPageCount = 1,
+        ) { page ->
+            val warpPage = PAGES[page]
+            if (page == 0) {
+                HaScreen(theme = theme, glass = glass, radius = radius)
+            } else if (warpPage.url == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    theme.accent.copy(alpha = 0.10f), BG,
+                                ),
+                                radius = 1400f,
+                            ),
+                        ),
+                ) {
+                    HomeScreen(
+                        theme = theme, glass = glass, radius = radius,
+                        glance = glance, nowPlaying = nowPlaying,
+                        apps = apps, dock = dock, tick = tick,
+                        onOpenDrawer = { drawerOpen = true },
+                        onSwipeDown = { expandNotifications(ctx) },
+                        ssoUser = ssoUser,
+                        onSignIn = { signInOpen = true },
+                        onSignOut = {
+                            Sso.signOut(ctx)
+                            ssoUser = null
+                            webViews.values.forEach { it.reload() }
+                        },
+                        onGoPage = { name ->
+                            val idx = PAGES.indexOfFirst { it.name == name }
+                            if (idx >= 0) {
+                                scope.launch { pager.animateScrollToPage(idx) }
+                            }
+                        },
+                    )
+                }
+            } else {
+                AndroidView(
+                    factory = {
+                        webViews.getOrPut(warpPage.url) {
+                            makeWebView(ctx, warpPage.url)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                )
+            }
+        }
 
         AnimatedVisibility(
             visible = drawerOpen,
@@ -190,22 +297,72 @@ fun WarpApp() {
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         ) {
             Drawer(
-                theme = theme,
-                glass = glass,
-                radius = radius,
-                apps = apps,
-                query = query,
+                theme = theme, glass = glass, radius = radius,
+                apps = apps, query = query,
                 onQuery = { query = it },
                 onLaunch = { app ->
                     drawerOpen = false
                     query = ""
                     Fleet.launchApp(ctx, app.packageName)
                 },
+                onOpenUrl = { url ->
+                    drawerOpen = false
+                    query = ""
+                    overlayUrl = url
+                },
                 onPin = { app ->
                     val next = (dock.filter { it != app.packageName } +
                         app.packageName).takeLast(4)
                     dock = next
                     prefs.edit().putString("dock", next.joinToString(",")).apply()
+                },
+            )
+        }
+
+        // Universal-search result / sign-in overlay, same cookie store.
+        overlayUrl?.let { url ->
+            Box(
+                modifier = Modifier.fillMaxSize().background(BG),
+            ) {
+                AndroidView(
+                    factory = {
+                        val web = makeWebView(ctx, url)
+                        web.webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(
+                                view: WebView?, finishedUrl: String?,
+                            ) {
+                                Sso.tokenSeedScript(ctx, url)?.let { script ->
+                                    view?.evaluateJavascript(script, null)
+                                }
+                            }
+                        }
+                        web
+                    },
+                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(14.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { overlayUrl = null }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text("Close", color = Color.White, fontSize = 14.sp)
+                }
+            }
+        }
+
+        if (signInOpen) {
+            SignInOverlay(
+                theme = theme, glass = glass, radius = radius,
+                onClose = { signInOpen = false },
+                onDone = { user ->
+                    ssoUser = user
+                    signInOpen = false
+                    webViews.values.forEach { it.reload() }
                 },
             )
         }
@@ -224,6 +381,10 @@ fun HomeScreen(
     tick: Int,
     onOpenDrawer: () -> Unit,
     onSwipeDown: () -> Unit,
+    ssoUser: String?,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit,
+    onGoPage: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
     val now = remember(tick) { LocalDateTime.now() }
@@ -251,27 +412,17 @@ fun HomeScreen(
         Spacer(Modifier.height(56.dp))
         Text(
             text = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
-            color = MUTED,
-            fontSize = 15.sp,
+            color = MUTED, fontSize = 15.sp,
         )
         Text(
             text = now.format(DateTimeFormatter.ofPattern("h:mm")),
-            color = Color.White,
-            fontSize = 76.sp,
+            color = Color.White, fontSize = 76.sp,
             fontWeight = FontWeight.Light,
         )
-
         Spacer(Modifier.height(20.dp))
 
-        // Next event glance
         if (glance.nextEventTitle != null) {
-            GlanceCard(glass, radius, onClick = {
-                Fleet.launchFleet(
-                    ctx,
-                    FLEET_APPS.first { it.name == "Calendar" },
-                    apps,
-                )
-            }) {
+            GlanceCard(glass, radius, onClick = { onGoPage("Calendar") }) {
                 Text("NEXT", color = theme.accent, fontSize = 11.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text(
@@ -287,23 +438,14 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        // Tasks glance
         if (glance.loaded) {
-            GlanceCard(glass, radius, onClick = {
-                Fleet.launchFleet(
-                    ctx,
-                    FLEET_APPS.first { it.name == "Tasks" },
-                    apps,
-                )
-            }) {
+            GlanceCard(glass, radius, onClick = { onGoPage("Todo") }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("TASKS", color = theme.accent, fontSize = 11.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     Spacer(Modifier.weight(1f))
-                    Text(
-                        "${glance.openTasks} open",
-                        color = MUTED, fontSize = 13.sp,
-                    )
+                    Text("${glance.openTasks} open", color = MUTED,
+                        fontSize = 13.sp)
                 }
                 if (glance.topTasks.isEmpty()) {
                     Text("All clear", color = Color.White, fontSize = 15.sp)
@@ -320,7 +462,6 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        // Now playing glance
         if (nowPlaying != null) {
             GlanceCard(glass, radius, onClick = {
                 if (!Fleet.launchApp(ctx, nowPlaying.pkg)) {
@@ -347,42 +488,31 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        Spacer(Modifier.weight(1f))
-
-        // Fleet apps row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            FLEET_APPS.forEach { app ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(radius))
-                        .background(glass)
-                        .border(
-                            1.dp, Color.White.copy(alpha = 0.08f),
-                            RoundedCornerShape(radius),
-                        )
-                        .clickable { Fleet.launchFleet(ctx, app, apps) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Text(
-                        app.name.take(1),
-                        color = theme.accent,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(app.name, color = Color.White, fontSize = 12.sp)
-                }
+        if (ssoUser == null) {
+            GlanceCard(glass, radius, onClick = onSignIn) {
+                Text("FLEET", color = theme.accent, fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Sign in once for every app", color = Color.White,
+                    fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("Calendar, Todo, Inbox, Dashboard, search",
+                    color = MUTED, fontSize = 13.sp)
             }
+            Spacer(Modifier.height(12.dp))
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.weight(1f))
 
-        // Search pill opens drawer
+        if (ssoUser != null) {
+            Text(
+                "Signed in as $ssoUser · Sign out",
+                color = MUTED, fontSize = 13.sp,
+                modifier = Modifier
+                    .clickable { onSignOut() }
+                    .padding(vertical = 6.dp),
+            )
+        }
+
+        // Universal search pill
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -393,12 +523,11 @@ fun HomeScreen(
                 .clickable { onOpenDrawer() }
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
-            Text("Search apps", color = MUTED, fontSize = 15.sp)
+            Text("Search everything", color = MUTED, fontSize = 15.sp)
         }
-
         Spacer(Modifier.height(14.dp))
 
-        // Dock
+        // Dock (pinned apps only; fleet apps are swipe pages now)
         val dockApps = dock.mapNotNull { pkg ->
             apps.firstOrNull { it.packageName == pkg }
         }.ifEmpty {
@@ -446,13 +575,10 @@ fun GlanceCard(
     }
 }
 
-
 @Composable
 fun AppIcon(app: AppEntry, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     Box(
-        modifier = Modifier
-            .size(size)
-            .clickable { onClick() },
+        modifier = Modifier.size(size).clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         if (app.icon != null) {
@@ -474,12 +600,24 @@ fun Drawer(
     query: String,
     onQuery: (String) -> Unit,
     onLaunch: (AppEntry) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onPin: (AppEntry) -> Unit,
 ) {
-    val ctx = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+
+    var outcome by remember { mutableStateOf(SearchOutcome()) }
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2) {
+            outcome = SearchOutcome()
+            return@LaunchedEffect
+        }
+        outcome = outcome.copy(loading = true)
+        delay(350)
+        outcome = UniversalSearch.search(q)
+    }
 
     val filtered = remember(apps, query) {
         if (query.isBlank()) apps
@@ -510,7 +648,7 @@ fun Drawer(
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
             if (query.isEmpty()) {
-                Text("Search apps", color = MUTED, fontSize = 16.sp)
+                Text("Search everything", color = MUTED, fontSize = 16.sp)
             }
             BasicTextField(
                 value = query,
@@ -522,66 +660,596 @@ fun Drawer(
                 keyboardActions = KeyboardActions(
                     onGo = {
                         filtered.firstOrNull()?.let(onLaunch)
+                            ?: outcome.hits.firstOrNull()?.let {
+                                onOpenUrl(it.url)
+                            }
                     },
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focus),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         }
         Spacer(Modifier.height(10.dp))
-        Text(
-            "Long-press an app to pin it to the dock",
-            color = MUTED, fontSize = 12.sp,
-        )
-        Spacer(Modifier.height(8.dp))
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            items(filtered, key = { it.packageName }) { app ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(radius))
-                        .combinedClickable(
-                            onClick = {
-                                keyboard?.hide()
-                                onLaunch(app)
-                            },
-                            onLongClick = { onPin(app) },
-                        )
-                        .padding(vertical = 8.dp),
-                ) {
-                    if (app.icon != null) {
-                        Image(
-                            bitmap = app.icon,
-                            contentDescription = app.label,
-                            modifier = Modifier.size(52.dp),
-                        )
-                    } else {
-                        Box(
-                            Modifier.size(52.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(app.label.take(1), color = Color.White,
-                                fontSize = 24.sp)
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        app.label,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
+        if (query.isBlank()) {
+            Text(
+                "Music, shows, files, events, tasks, recipes, photos… " +
+                    "Long-press an app to pin it to the dock",
+                color = MUTED, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(filtered, key = { it.packageName }) { app ->
+                    AppCell(app, radius,
+                        onClick = {
+                            keyboard?.hide()
+                            onLaunch(app)
+                        },
+                        onLongClick = { onPin(app) })
                 }
             }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                if (filtered.isNotEmpty()) {
+                    item {
+                        GroupHeader("Apps", theme)
+                    }
+                    items(filtered.take(8), key = { "app-" + it.packageName }) { app ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(radius))
+                                .combinedClickable(
+                                    onClick = {
+                                        keyboard?.hide()
+                                        onLaunch(app)
+                                    },
+                                    onLongClick = { onPin(app) },
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            if (app.icon != null) {
+                                Image(app.icon, app.label,
+                                    modifier = Modifier.size(36.dp))
+                            }
+                            Spacer(Modifier.size(12.dp))
+                            Text(app.label, color = Color.White,
+                                fontSize = 16.sp)
+                        }
+                    }
+                }
+
+                if (outcome.loading) {
+                    item {
+                        Text(
+                            "Searching fleet…",
+                            color = MUTED, fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
+                }
+
+                outcome.hits.groupBy { it.group }.forEach { (group, hits) ->
+                    item(key = "h-$group") { GroupHeader(group, theme) }
+                    items(hits, key = { group + it.title + it.subtitle }) { hit ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(radius))
+                                .clickable {
+                                    keyboard?.hide()
+                                    onOpenUrl(hit.url)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                hit.title, color = Color.White,
+                                fontSize = 16.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            hit.subtitle?.let {
+                                Text(
+                                    it, color = MUTED, fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (outcome.needsLogin.isNotEmpty()) {
+                    item(key = "login") {
+                        GroupHeader("Sign in to search", theme)
+                    }
+                    items(outcome.needsLogin, key = { it.first }) { (name, url) ->
+                        Text(
+                            "Sign in to $name",
+                            color = theme.accent, fontSize = 15.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    keyboard?.hide()
+                                    onOpenUrl(url)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+                item { Spacer(Modifier.height(32.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun GroupHeader(name: String, theme: FleetTheme) {
+    Text(
+        name.uppercase(),
+        color = theme.accent, fontSize = 11.sp,
+        fontWeight = FontWeight.Bold, letterSpacing = 2.sp,
+        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AppCell(
+    app: AppEntry,
+    radius: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(radius))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = 8.dp),
+    ) {
+        if (app.icon != null) {
+            Image(
+                bitmap = app.icon, contentDescription = app.label,
+                modifier = Modifier.size(52.dp),
+            )
+        } else {
+            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                Text(app.label.take(1), color = Color.White, fontSize = 24.sp)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            app.label, color = Color.White, fontSize = 12.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+fun SignInOverlay(
+    theme: FleetTheme,
+    glass: Color,
+    radius: androidx.compose.ui.unit.Dp,
+    onClose: () -> Unit,
+    onDone: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var username by remember { mutableStateOf("rileyboughner") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+
+    Box(
+        modifier = Modifier.fillMaxSize().background(BG.copy(alpha = 0.97f))
+            .statusBarsPadding().padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(radius)).background(glass)
+                .border(1.dp, Color.White.copy(alpha = 0.08f),
+                    RoundedCornerShape(radius))
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("Fleet", color = Color.White, fontSize = 28.sp,
+                fontWeight = FontWeight.Bold)
+            Text(
+                "One sign-in for Calendar, Todo, Inbox, Dashboard, " +
+                    "Weave, Reel, Photos, Recipes, Forge, Goals. " +
+                    "Password is used once and never stored.",
+                color = MUTED, fontSize = 14.sp,
+            )
+            AuthField("Username", username, { username = it }, false, theme, radius)
+            AuthField("Password", password, { password = it }, true, theme, radius)
+            status?.let { Text(it, color = MUTED, fontSize = 13.sp) }
+            Box(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(theme.accent)
+                    .clickable(enabled = !busy) {
+                        busy = true
+                        status = "Signing in everywhere…"
+                        scope.launch {
+                            val results = Sso.signIn(ctx, username, password)
+                            password = ""
+                            busy = false
+                            val ok = results.filterValues { it }.keys
+                            val failed = results.filterValues { !it }.keys
+                            status = "Signed in: ${ok.joinToString(", ")}" +
+                                if (failed.isNotEmpty()) {
+                                    "\nFailed: ${failed.joinToString(", ")}"
+                                } else ""
+                            if (ok.isNotEmpty()) {
+                                delay(900)
+                                onDone(username)
+                            }
+                        }
+                    }
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (busy) "Signing in…" else "Sign in",
+                    color = Color.Black, fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Text(
+                "Cancel", color = MUTED, fontSize = 15.sp,
+                modifier = Modifier.clickable { onClose() }
+                    .padding(vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun AuthField(
+    label: String,
+    value: String,
+    onValue: (String) -> Unit,
+    isPassword: Boolean,
+    theme: FleetTheme,
+    radius: androidx.compose.ui.unit.Dp,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = MUTED, fontSize = 13.sp)
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(radius))
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(1.dp, Color.White.copy(alpha = 0.08f),
+                    RoundedCornerShape(radius))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValue,
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                cursorBrush = SolidColor(theme.accent),
+                visualTransformation = if (isPassword) {
+                    androidx.compose.ui.text.input.PasswordVisualTransformation()
+                } else {
+                    androidx.compose.ui.text.input.VisualTransformation.None
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+// ---------- Custom Home Assistant frontend ----------
+
+private val HA_LIGHTS = listOf(
+    "light.desk_light" to "Desk",
+    "light.bedroom_main_light_1" to "Bedroom main",
+    "light.main_lights" to "Main lights",
+    "light.living_room_lamp" to "Living room lamp",
+    "light.living_room_floor_lamp" to "Christmas tree",
+    "light.salt_lamp_plug" to "Salt lamp",
+    "switch.guitar_light" to "Living room floor lamp",
+)
+
+private val HA_SCENES = listOf(
+    "scene.living_room_normal", "scene.living_room_movie",
+    "scene.living_room_bright", "scene.living_room_red_moody",
+    "scene.chill_vibes", "scene.bedroom_normal", "scene.bedroom_relax",
+    "scene.bedroom_sleep", "scene.bedroom_night_red",
+    "scene.bedroom_cozy", "scene.bedroom_reading",
+)
+
+private val HA_AUTOMATIONS = listOf(
+    "automation.heater_day_64_when_home",
+    "automation.heater_night_64_when_home",
+    "automation.heater_away_60",
+    "automation.lights_red_at_8_pm_and_9_pm",
+    "automation.lights_off_when_i_leave",
+    "automation.presence_living_room_lights",
+    // Morning ramp intentionally excluded: disabled by Riley, stays off.
+)
+
+@Composable
+fun HaScreen(
+    theme: FleetTheme,
+    glass: Color,
+    radius: androidx.compose.ui.unit.Dp,
+) {
+    val scope = rememberCoroutineScope()
+    var states by remember { mutableStateOf<Map<String, HaEntity>>(emptyMap()) }
+    var loaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val fresh = Ha.states()
+            if (fresh.isNotEmpty()) states = fresh
+            loaded = true
+            delay(15_000)
+        }
+    }
+
+    fun act(block: suspend () -> HaEntity?) {
+        scope.launch {
+            val updated = block()
+            if (updated != null) {
+                states = states + (updated.id to updated)
+            }
+            val fresh = Ha.states()
+            if (fresh.isNotEmpty()) states = fresh
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(theme.accent.copy(alpha = 0.10f), BG),
+                    radius = 1400f,
+                ),
+            )
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Spacer(Modifier.height(36.dp))
+            Text("Home", color = Color.White, fontSize = 34.sp,
+                fontWeight = FontWeight.Bold)
+            val person = states["person.rileyboughner"]?.state
+            val occupancy = states[
+                "binary_sensor.unk_manufacturer_unk_model_occupancy"
+            ]?.state
+            Text(
+                listOfNotNull(
+                    person?.let { "Riley: $it" },
+                    occupancy?.let {
+                        "Living room: " + if (it == "on") "occupied" else "empty"
+                    },
+                ).joinToString(" · ").ifBlank {
+                    if (loaded) "Home Assistant unreachable" else "Loading…"
+                },
+                color = MUTED, fontSize = 14.sp,
+            )
+        }
+
+        // Thermostat
+        states["climate.bedroom_thermostat"]?.let { climate ->
+            item {
+                GlanceCard(glass, radius, onClick = {}) {
+                    Text("BEDROOM HEAT", color = theme.accent,
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${climate.attrs.optInt("current_temperature")}°",
+                            color = Color.White, fontSize = 40.sp,
+                            fontWeight = FontWeight.Light,
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        Column {
+                            Text(
+                                "Target ${climate.attrs.optInt("temperature")}° · " +
+                                    climate.attrs.optString("hvac_action", climate.state),
+                                color = MUTED, fontSize = 14.sp,
+                            )
+                            Text("64° home · 60° away", color = MUTED,
+                                fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TempButton("−", theme) {
+                            act {
+                                Ha.setTemp(
+                                    climate.attrs.optInt("temperature") - 1,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.size(8.dp))
+                        TempButton("+", theme) {
+                            act {
+                                Ha.setTemp(
+                                    climate.attrs.optInt("temperature") + 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { GroupHeader("Lights", theme) }
+        items(HA_LIGHTS, key = { it.first }) { (id, label) ->
+            val entity = states[id]
+            HaRow(
+                label = label,
+                stateText = when (entity?.state) {
+                    "on" -> "On"
+                    "off" -> "Off"
+                    null -> "—"
+                    else -> "Unavailable"
+                },
+                isOn = entity?.state == "on",
+                enabled = entity != null &&
+                    (entity.state == "on" || entity.state == "off"),
+                theme = theme, glass = glass, radius = radius,
+            ) {
+                if (entity != null) act { Ha.toggle(entity) }
+            }
+        }
+
+        // TV
+        states["media_player.75_mini_led_un75m70hbfxza"]?.let { tv ->
+            item { GroupHeader("TV", theme) }
+            item {
+                HaRow(
+                    label = "75\" TV",
+                    stateText = tv.state.replaceFirstChar { it.uppercase() },
+                    isOn = tv.state != "off" && tv.state != "unavailable",
+                    enabled = true,
+                    theme = theme, glass = glass, radius = radius,
+                ) {
+                    act { Ha.tvPower(tv.state == "off") }
+                }
+            }
+        }
+
+        item { GroupHeader("Scenes", theme) }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HA_SCENES.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { id ->
+                            val scene = states[id]
+                            Box(
+                                modifier = Modifier.weight(1f)
+                                    .clip(RoundedCornerShape(radius))
+                                    .background(glass)
+                                    .border(
+                                        1.dp,
+                                        Color.White.copy(alpha = 0.08f),
+                                        RoundedCornerShape(radius),
+                                    )
+                                    .clickable {
+                                        if (scene != null) {
+                                            act { Ha.scene(scene) }
+                                        }
+                                    }
+                                    .padding(
+                                        horizontal = 14.dp, vertical = 12.dp,
+                                    ),
+                            ) {
+                                Text(
+                                    scene?.name ?: id,
+                                    color = Color.White, fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        item { GroupHeader("Automations", theme) }
+        items(HA_AUTOMATIONS, key = { it }) { id ->
+            val entity = states[id]
+            HaRow(
+                label = entity?.name ?: id,
+                stateText = when (entity?.state) {
+                    "on" -> "On"
+                    "off" -> "Off"
+                    null -> "—"
+                    else -> "Unavailable"
+                },
+                isOn = entity?.state == "on",
+                enabled = entity != null &&
+                    (entity.state == "on" || entity.state == "off"),
+                theme = theme, glass = glass, radius = radius,
+            ) {
+                if (entity != null) act { Ha.toggle(entity) }
+            }
+        }
+
+        states["input_boolean.living_room_motion_detector"]?.let { motion ->
+            item {
+                HaRow(
+                    label = "Living room motion detector",
+                    stateText = if (motion.state == "on") "On" else "Off",
+                    isOn = motion.state == "on",
+                    enabled = true,
+                    theme = theme, glass = glass, radius = radius,
+                ) {
+                    act { Ha.toggle(motion) }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(36.dp)) }
+    }
+}
+
+@Composable
+fun TempButton(label: String, theme: FleetTheme, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(48.dp).clip(CircleShape)
+            .background(theme.accent).clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = Color.Black, fontSize = 24.sp,
+            fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun HaRow(
+    label: String,
+    stateText: String,
+    isOn: Boolean,
+    enabled: Boolean,
+    theme: FleetTheme,
+    glass: Color,
+    radius: androidx.compose.ui.unit.Dp,
+    onToggle: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(radius)).background(glass)
+            .border(1.dp, Color.White.copy(alpha = 0.08f),
+                RoundedCornerShape(radius))
+            .clickable(enabled = enabled) { onToggle() }
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, color = Color.White, fontSize = 16.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stateText, color = MUTED, fontSize = 13.sp)
+        }
+        // Toggle pill
+        Box(
+            modifier = Modifier.size(width = 52.dp, height = 30.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    if (isOn) theme.accent
+                    else Color.White.copy(alpha = 0.15f),
+                )
+                .padding(3.dp),
+            contentAlignment = if (isOn) Alignment.CenterEnd
+            else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier.size(24.dp).clip(CircleShape)
+                    .background(if (isOn) Color.Black else Color.White),
+            )
         }
     }
 }
