@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Platform backend: server-metrics web app + fleet settings/users.
+"""Platform backend: fleet home + server-metrics web app + settings/users.
+
+Login uses the same fleet credentials as every other app (Weave
+identity store, verified via /api/auth/verify). Admins land on the
+server dashboard (metrics/settings/users); non-admins land on a home
+page linking only the custom apps they have access to, and every
+metrics/settings/users/action endpoint rejects them server-side.
+(Riley, 2026-12-20.)
 
 Naming (Riley, 2026-12-18): Platform is this server-metrics website
 (dashboard.rileyboughner.dev, :8099; container/dir/hostname keep the
@@ -55,7 +62,6 @@ CLOUDFLARED_CONFIG_PATH = os.environ.get(
 KUBECONFIG = os.environ.get("KUBECONFIG", "/kube/k3s.yaml")
 K8S_API_SERVER = os.environ.get("K8S_API_SERVER", "https://192.168.1.2:6443")
 
-DASHBOARD_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
 
 # Fleet settings/users (shared with the S22 Dashboard): universal
 # settings live in the same settings.json the desk dashboard mounts;
@@ -907,32 +913,47 @@ def weave_users(method, path="/api/internal/users", payload=None):
 
 
 # ------------------------------------------------------------------ auth --
+# Fleet login: same username/password as every other custom app, checked
+# against Weave (the identity store). Weave's verify returns 401 for bad
+# credentials, 403 for valid credentials without the "platform" chip, and
+# 200 with {username,is_admin,apps} otherwise. Platform is the fleet home,
+# so any valid fleet user may sign in: admins get the dashboard, everyone
+# else gets the app launcher. Identity (admin flag + app chips) is
+# re-read from Weave's internal user list at most once a minute so access
+# changes and deletions take effect without waiting for session expiry.
 
 SESSION_COOKIE = "dashboard_session"
 SESSION_MAX_AGE = 30 * 24 * 3600  # 30 days
+IDENTITY_CACHE_SECS = 60
 
 _sessions_lock = threading.Lock()
-_sessions = {}  # token -> expiry epoch
+_sessions = {}  # token -> {username, is_admin, apps, expiry, checked}
+
+APP_LINKS = (
+    ("weave", "Weave", "Music, podcasts and audiobooks", "https://weave.rileyboughner.dev"),
+    ("reel", "Reel", "Movies and shows", "https://reel.rileyboughner.dev"),
+    ("loom", "Loom", "Calendar, tasks, files, mail, contacts", "https://loom.rileyboughner.dev"),
+    ("photos", "Photos", "Photo library", "https://photos.rileyboughner.dev"),
+    ("mail", "Mail", "Inbox", "https://inbox.rileyboughner.dev"),
+    ("recipes", "Recipes", "Recipes, meal plan, groceries", "https://recipes.rileyboughner.dev"),
+    ("forge", "Forge", "Workouts, cardio, food", "https://forge.rileyboughner.dev"),
+    ("goals", "Goals", "Bible, running, job goals", "https://goals.rileyboughner.dev"),
+    ("practice", "Practice", "Music practice", "https://practice.rileyboughner.dev"),
+    ("beast", "Beast", "Challenges", "https://beast.rileyboughner.dev"),
+)
 
 
-def _create_session():
+def _create_session(ident):
     token = secrets.token_urlsafe(32)
     with _sessions_lock:
-        _sessions[token] = time.time() + SESSION_MAX_AGE
+        _sessions[token] = {
+            "username": ident["username"],
+            "is_admin": bool(ident["is_admin"]),
+            "apps": list(ident["apps"]),
+            "expiry": time.time() + SESSION_MAX_AGE,
+            "checked": time.time(),
+        }
     return token
-
-
-def _valid_session(token):
-    if not token:
-        return False
-    with _sessions_lock:
-        expiry = _sessions.get(token)
-        if expiry is None:
-            return False
-        if expiry < time.time():
-            del _sessions[token]
-            return False
-        return True
 
 
 def _invalidate_session(token):
@@ -940,78 +961,224 @@ def _invalidate_session(token):
         _sessions.pop(token, None)
 
 
-def _render_login(error=None):
-    error_html = f'<p class="error">{error}</p>' if error else ""
+def _lookup_identity(username):
+    """Current {username,is_admin,apps} from Weave, or None if the user
+    no longer exists / Weave is unreachable."""
+    code, obj = weave_users("GET")
+    if code != 200:
+        return None
+    users = obj.get("users", obj) if isinstance(obj, dict) else obj
+    for u in users or []:
+        if str(u.get("username", "")).lower() == username.lower():
+            return {"username": u["username"], "is_admin": bool(u.get("is_admin")),
+                    "apps": list(u.get("apps") or [])}
+    return None
+
+
+def _get_session(token):
+    if not token:
+        return None
+    with _sessions_lock:
+        sess = _sessions.get(token)
+        if sess is None:
+            return None
+        if sess["expiry"] < time.time():
+            del _sessions[token]
+            return None
+        sess = dict(sess)
+    if time.time() - sess["checked"] > IDENTITY_CACHE_SECS:
+        ident = _lookup_identity(sess["username"])
+        if ident is None:
+            # User deleted (or Weave briefly down): only hard-fail on a
+            # definitive lookup; weave_users errors also land here, so
+            # keep the cached identity and retry next minute instead of
+            # logging everyone out during a Weave restart. Deletion is
+            # caught because a successful list without the user returns
+            # None too -- distinguish by re-checking reachability.
+            code, _ = weave_users("GET")
+            if code == 200:
+                _invalidate_session(token)
+                return None
+            ident = sess
+        with _sessions_lock:
+            cur = _sessions.get(token)
+            if cur is None:
+                return None
+            cur.update({"username": ident["username"],
+                        "is_admin": bool(ident["is_admin"]),
+                        "apps": list(ident["apps"]),
+                        "checked": time.time()})
+            sess = dict(cur)
+    return sess
+
+
+def weave_verify(username, password):
+    """Returns identity dict, None for bad credentials, or raises
+    ValueError with a user-facing message when Weave is unreachable."""
+    req = urllib.request.Request(
+        f"{WEAVE_URL}/api/auth/verify",
+        data=json.dumps({"username": username, "password": password,
+                         "app": "platform"}).encode(),
+        headers={"Content-Type": "application/json",
+                 "User-Agent": "platform/1.0"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = json.loads(resp.read() or b"{}")
+        return {"username": body.get("username") or username,
+                "is_admin": bool(body.get("is_admin")),
+                "apps": list(body.get("apps") or [])}
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return None
+        if e.code == 403:
+            # Valid fleet credentials, just no "platform" chip: that is
+            # exactly the non-admin launcher case. Identity/apps come
+            # from the internal user list.
+            ident = _lookup_identity(username)
+            if ident is None:
+                raise ValueError("Could not load your account. Try again shortly.")
+            return ident
+        raise ValueError("Login service error. Try again shortly.")
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("Can't reach the login service. Try again shortly.")
+
+
+def _esc(text):
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+_PAGE_CSS = """
+  :root {
+    --bg: #121212; --surface: rgba(255,255,255,.06);
+    --border: rgba(255,255,255,.08); --text: #fff; --muted: #a7a7a7;
+    --accent: ACCENT; --error: #c07a7a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .topbar {
+    height: 56px; display: flex; align-items: center; gap: 16px;
+    padding: 0 20px; border-bottom: 1px solid var(--border);
+    background: var(--surface); backdrop-filter: blur(12px);
+  }
+  .topbar .wordmark { font-size: 18px; font-weight: 700; }
+  .topbar .spacer { flex: 1; }
+  .topbar .who { color: var(--muted); font-size: 14px; }
+  .logout-btn {
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border); border-radius: 999px;
+    font-size: 14px; padding: 8px 16px; cursor: pointer; min-height: 40px;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 28px 20px 48px; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 15px; }
+  .apps {
+    display: grid; gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  }
+  .app-card {
+    display: block; text-decoration: none; color: var(--text);
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 20px; backdrop-filter: blur(12px);
+  }
+  .app-card:hover, .app-card:focus { border-color: var(--accent); }
+  .app-card .name { font-size: 19px; font-weight: 650; margin-bottom: 6px; }
+  .app-card .desc { color: var(--muted); font-size: 14px; line-height: 1.45; }
+  .empty { color: var(--muted); font-size: 15px; }
+  .login-wrap {
+    min-height: 100vh; display: flex; align-items: center;
+    justify-content: center; padding: 20px;
+  }
+  form.login {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 32px; width: 100%; max-width: 340px;
+    display: flex; flex-direction: column; gap: 12px;
+    backdrop-filter: blur(12px);
+  }
+  form.login h1 { margin: 0 0 4px; font-size: 22px; }
+  form.login .sub { margin: 0 0 8px; }
+  form.login input {
+    background: rgba(255,255,255,.04); border: 1px solid var(--border);
+    border-radius: 12px; color: var(--text); font-size: 16px;
+    padding: 12px 14px; min-height: 48px; width: 100%;
+  }
+  form.login input:focus { outline: 1px solid var(--accent); }
+  form.login button {
+    background: var(--accent); color: #000; border: none;
+    border-radius: 12px; font-size: 16px; font-weight: 650;
+    padding: 12px 14px; cursor: pointer; min-height: 48px;
+  }
+  .error { color: var(--error); font-size: 14px; margin: 0; }
+  @media (max-width: 560px) {
+    main { padding: 20px 14px 40px; }
+    .apps { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .app-card { padding: 16px; }
+    .topbar { padding: 0 14px; }
+  }
+"""
+
+
+def _page(title, body):
+    css = _PAGE_CSS.replace("ACCENT", get_settings()["accent"])
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Platform login</title>
-<style>
-  :root {{
-    --color-semantic-background: #0b0b0c;
-    --color-semantic-surface: #141415;
-    --color-semantic-overlay: #1e1e20;
-    --color-semantic-text: #e6e6e6;
-    --color-semantic-text-muted: #8a8a90;
-    --color-semantic-border: #2e2e33;
-    --color-semantic-error: #c07a7a;
-    --color-semantic-accent: {get_settings()["accent"]};
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{
-    margin: 0;
-    min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--color-semantic-background);
-    color: var(--color-semantic-text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  }}
-  form {{
-    background: var(--color-semantic-surface);
-    border: 1px solid var(--color-semantic-border);
-    border-radius: 8px;
-    padding: 32px;
-    width: 280px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }}
-  h1 {{ margin: 0 0 8px 0; font-size: 20px; font-weight: 600; }}
-  input {{
-    background: var(--color-semantic-overlay);
-    border: 1px solid var(--color-semantic-border);
-    border-radius: 6px;
-    color: var(--color-semantic-text);
-    font-size: 14px;
-    padding: 10px 12px;
-  }}
-  input:focus {{ outline: 1px solid var(--color-semantic-accent); }}
-  button {{
-    background: var(--color-semantic-accent);
-    color: var(--color-semantic-background);
-    border: none;
-    border-radius: 6px;
-    font-size: 14px;
-    font-weight: 600;
-    padding: 10px 12px;
-    cursor: pointer;
-  }}
-  .error {{ color: var(--color-semantic-error); font-size: 13px; margin: 0; }}
-</style>
+<title>{_esc(title)}</title>
+<style>{css}</style>
 </head>
 <body>
-  <form method="POST" action="/login">
-    <h1>Platform</h1>
-    {error_html}
-    <input type="password" name="password" placeholder="Password" autofocus>
-    <button type="submit">Log in</button>
-  </form>
+{body}
 </body>
 </html>"""
+
+
+def _render_login(error=None):
+    error_html = f'<p class="error">{_esc(error)}</p>' if error else ""
+    return _page("Platform login", f"""
+  <div class="login-wrap">
+  <form class="login" method="POST" action="/login">
+    <h1>Platform</h1>
+    <p class="sub">Sign in with your fleet account.</p>
+    {error_html}
+    <input type="text" name="username" placeholder="Username"
+           autocomplete="username" autocapitalize="none" autofocus>
+    <input type="password" name="password" placeholder="Password"
+           autocomplete="current-password">
+    <button type="submit">Log in</button>
+  </form>
+  </div>""")
+
+
+def _render_home(sess):
+    apps = set(sess["apps"])
+    cards = "".join(
+        f'<a class="app-card" href="{url}"><div class="name">{name}</div>'
+        f'<div class="desc">{desc}</div></a>'
+        for key, name, desc, url in APP_LINKS if key in apps)
+    if not cards:
+        cards = ('<p class="empty">No apps yet. Ask Riley to grant your '
+                 'account access.</p>')
+    return _page("Platform", f"""
+  <header class="topbar">
+    <span class="wordmark">Platform</span>
+    <span class="spacer"></span>
+    <span class="who">{_esc(sess["username"])}</span>
+    <form method="POST" action="/logout">
+      <button class="logout-btn" type="submit">Log out</button>
+    </form>
+  </header>
+  <main>
+    <h1>Your apps</h1>
+    <p class="sub">Everything your account can open, in one place.</p>
+    <div class="apps">{cards}</div>
+  </main>""")
 
 
 # -------------------------------------------------------------- HTTP server
@@ -1099,10 +1266,23 @@ class Handler(BaseHTTPRequestHandler):
         morsel = jar.get(name)
         return morsel.value if morsel else None
 
+    def _session(self):
+        return _get_session(self._get_cookie(SESSION_COOKIE))
+
     def _is_authenticated(self):
-        if not DASHBOARD_PASSWORD:
-            return False
-        return _valid_session(self._get_cookie(SESSION_COOKIE))
+        return self._session() is not None
+
+    def _require_admin(self):
+        """Session if admin; sends 401/403 and returns None otherwise.
+        Server-side gate for metrics/settings/users/actions."""
+        sess = self._session()
+        if sess is None:
+            self._send_json({"error": "unauthorized"}, status=401)
+            return None
+        if not sess["is_admin"]:
+            self._send_json({"error": "admin only"}, status=403)
+            return None
+        return sess
 
     def _read_json_body(self):
         length = int(self.headers.get("Content-Length", 0) or 0)
@@ -1121,18 +1301,37 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
 
         if path == "/login":
-            self._send_html(_render_login())
+            if self._session() is not None:
+                self._redirect("/")
+            else:
+                self._send_html(_render_login())
             return
 
-        if not self._is_authenticated():
+        sess = self._session()
+        if sess is None:
             if path.startswith("/api/"):
                 self._send_json({"error": "unauthorized"}, status=401)
             else:
                 self._redirect("/login")
             return
 
+        if path == "/api/me":
+            self._send_json({"username": sess["username"],
+                             "is_admin": sess["is_admin"],
+                             "apps": sess["apps"]})
+            return
+
         if path == "/" or path == "/index.html":
-            self._send_file(STATIC_DIR / "index.html", CONTENT_TYPES[".html"])
+            if sess["is_admin"]:
+                self._send_file(STATIC_DIR / "index.html", CONTENT_TYPES[".html"])
+            else:
+                self._send_html(_render_home(sess))
+            return
+
+        # Everything below is the admin dashboard: metrics, settings,
+        # user management, and its static assets.
+        if not sess["is_admin"]:
+            self._send_json({"error": "admin only"}, status=403)
             return
 
         if path.startswith("/static/"):
@@ -1171,8 +1370,7 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_logout_post()
             return
 
-        if not self._is_authenticated():
-            self._send_json({"error": "unauthorized"}, status=401)
+        if self._require_admin() is None:
             return
 
         if path == "/api/settings":
@@ -1210,8 +1408,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
             return
-        if not self._is_authenticated():
-            self._send_json({"error": "unauthorized"}, status=401)
+        if self._require_admin() is None:
             return
         payload = self._read_json_body() if method == "PATCH" else None
         code, obj = weave_users(method, f"/api/internal/users/{m.group(1)}", payload)
@@ -1225,19 +1422,32 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_login_post(self):
         fields = self._read_form_body()
+        username = (fields.get("username") or [""])[0].strip()
         password = (fields.get("password") or [""])[0]
-        if DASHBOARD_PASSWORD and hmac.compare_digest(password, DASHBOARD_PASSWORD):
-            token = _create_session()
-            self.send_response(302)
-            self.send_header("Location", "/")
-            self.send_header(
-                "Set-Cookie",
-                f"{SESSION_COOKIE}={token}; Path=/; Max-Age={SESSION_MAX_AGE}; HttpOnly; Secure; SameSite=Lax",
-            )
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+        if not username or not password:
+            self._send_html(
+                _render_login(error="Username and password required."),
+                status=401)
             return
-        self._send_html(_render_login(error="Incorrect password."), status=401)
+        try:
+            ident = weave_verify(username, password)
+        except ValueError as e:
+            self._send_html(_render_login(error=str(e)), status=503)
+            return
+        if ident is None:
+            self._send_html(
+                _render_login(error="Incorrect username or password."),
+                status=401)
+            return
+        token = _create_session(ident)
+        self.send_response(302)
+        self.send_header("Location", "/")
+        self.send_header(
+            "Set-Cookie",
+            f"{SESSION_COOKIE}={token}; Path=/; Max-Age={SESSION_MAX_AGE}; HttpOnly; Secure; SameSite=Lax",
+        )
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _handle_logout_post(self):
         token = self._get_cookie(SESSION_COOKIE)

@@ -17,7 +17,18 @@ value as desk-dashboard's). `GET/POST /api/settings`,
 `GET/POST /api/users`, `PATCH/DELETE /api/users/<id>` — all behind
 the same login session as the rest of Platform.
 
-Password-protected. Services card groups every Docker container and
+Login uses the same fleet credentials as every other custom app
+(Weave identity store, verified via /api/auth/verify; Riley,
+2026-12-20). Admins land on this dashboard; non-admins land on a
+home page linking only the apps their account has access to, and
+/api/all, /api/settings, /api/users, docker/k8s actions, and
+the dashboard static assets all reject non-admins server-side
+(403). Identity/admin flag/app chips re-read from Weave at most
+once a minute, so access changes apply without re-login. The old
+shared dashboard password login is gone; existing sessions were
+invalidated by the restart.
+
+Services card groups every Docker container and
 Kubernetes pod by purpose, with per-group storage totals and
 CPU/Memory/Storage numbers as plain text, plus Start/Stop controls.
 The Server card's CPU/RAM/disk tiles fill proportionally to their

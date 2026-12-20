@@ -1,5 +1,10 @@
 const REFRESH_MS = 60000;
 
+fetch("/api/me").then(r => r.ok ? r.json() : null).then(me => {
+  const label = document.getElementById("user-label");
+  if (label && me) label.textContent = me.username;
+}).catch(() => {});
+
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
