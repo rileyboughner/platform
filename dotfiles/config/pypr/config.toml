@@ -35,9 +35,9 @@ animation = ""
 process_tracking = false
 lazy = true
 
-[scratchpads.zoho]
-command = "vivaldi --app=https://mail.zoho.com"
-class = "vivaldi-mail.zoho.com__-Default"
+[scratchpads.mail]
+command = "vivaldi --app=https://inbox.rileyboughner.dev"
+class = "vivaldi-inbox.rileyboughner.dev__-Default"
 size = "92% 92%"
 position = "4% 40px"
 animation = ""
