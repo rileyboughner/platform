@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,10 +35,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -52,20 +56,24 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -148,19 +156,69 @@ fun expandNotifications(ctx: Context) {
     }
 }
 
+/** Append ?warp=1 (hash-safe) so fleet apps know they are inside Warp. */
+fun warpUrl(url: String): String {
+    if (url.contains("warp=1")) return url
+    val hashIdx = url.indexOf('#')
+    val base = if (hashIdx >= 0) url.substring(0, hashIdx) else url
+    val hash = if (hashIdx >= 0) url.substring(hashIdx) else ""
+    val sep = if (base.contains('?')) "&" else "?"
+    return "$base${sep}warp=1$hash"
+}
+
+/** Unified fleet token CSS injected as a safety net on every page load. */
+fun warpTokenScript(theme: FleetTheme): String {
+    val accentHex = String.format("#%06X", 0xFFFFFF and theme.accent.toArgb())
+    val glass = theme.glass.coerceIn(0.03f, 0.3f)
+    val radius = theme.radius.coerceIn(0, 24)
+    val css = ":root{--bg:#121212;--surface:#18181a;" +
+        "--glass:rgba(255,255,255,${"%.3f".format(glass)});" +
+        "--glass-hover:rgba(255,255,255,${"%.3f".format(glass + 0.04f)});" +
+        "--border:rgba(255,255,255,.08);--muted:#a7a7a7;" +
+        "--accent:$accentHex;--radius-card:${radius}px;" +
+        "--radius-btn:${radius}px;--radius-pill:999px}" +
+        "html.warp [data-warp-hide],html.warp .install-button," +
+        "html.warp #install-btn,html.warp .install-app" +
+        "{display:none!important}"
+    return "(function(){document.documentElement.classList.add('warp');" +
+        "var s=document.getElementById('warp-tokens');" +
+        "if(!s){s=document.createElement('style');s.id='warp-tokens';" +
+        "document.head.appendChild(s)}s.textContent='$css';" +
+        "document.querySelectorAll('button,a').forEach(function(el){" +
+        "if(/^install( app)?$/i.test((el.textContent||'').trim()))" +
+        "el.style.display='none'});})()"
+}
+
 @SuppressLint("SetJavaScriptEnabled")
-fun makeWebView(ctx: Context, url: String): WebView {
+fun makeWebView(
+    ctx: Context,
+    url: String,
+    themeProvider: () -> FleetTheme,
+): WebView {
     val web = WebView(ctx)
     web.settings.javaScriptEnabled = true
     web.settings.domStorageEnabled = true
     web.settings.mediaPlaybackRequiresUserGesture = false
     web.settings.useWideViewPort = true
-    web.settings.loadWithOverviewMode = true
+    // Overview mode zoomed pages out / mis-measured list viewports.
+    web.settings.loadWithOverviewMode = false
+    web.settings.textZoom = 100
+    web.settings.setSupportZoom(false)
+    web.settings.builtInZoomControls = false
+    web.settings.displayZoomControls = false
+    web.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+    web.settings.userAgentString =
+        web.settings.userAgentString + " Warp/1"
     web.setBackgroundColor(android.graphics.Color.parseColor("#121212"))
     CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-    web.webViewClient = WebViewClient()
+    web.webViewClient = object : WebViewClient() {
+        override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+            view?.evaluateJavascript(warpTokenScript(themeProvider()), null)
+            CookieManager.getInstance().flush()
+        }
+    }
     web.webChromeClient = WebChromeClient()
-    web.loadUrl(url)
+    web.loadUrl(warpUrl(url))
     return web
 }
 
@@ -187,6 +245,49 @@ fun WarpApp() {
     val pager = rememberPagerState(initialPage = MAIN_PAGE) { PAGES.size }
     // One kept-alive WebView per web page: session + scroll survive swipes.
     val webViews = remember { HashMap<String, WebView>() }
+    val themeState = rememberUpdatedState(theme)
+    // Page the pager last settled on. WebViews are only created once their
+    // page is settled and fully visible: creating them offscreen in
+    // beyond-bounds pages left Calendar/Todo/Inbox lists blank (the apps
+    // measured a hidden/zero viewport and never populated).
+    var settledPage by remember { mutableStateOf(MAIN_PAGE) }
+    LaunchedEffect(pager.isScrollInProgress, pager.currentPage) {
+        if (!pager.isScrollInProgress) {
+            settledPage = pager.currentPage
+            PAGES.getOrNull(pager.currentPage)?.url?.let { url ->
+                webViews[url]?.let { web ->
+                    web.onResume()
+                    web.resumeTimers()
+                    web.requestLayout()
+                    web.invalidate()
+                    web.evaluateJavascript(
+                        "window.dispatchEvent(new Event('resize'));" +
+                            warpTokenScript(themeState.value),
+                        null,
+                    )
+                }
+            }
+            CookieManager.getInstance().flush()
+        }
+    }
+    val lifecycleOwner = ctx as ComponentActivity
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    webViews.values.forEach {
+                        it.onResume()
+                        it.resumeTimers()
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE ->
+                    CookieManager.getInstance().flush()
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val prefs = remember { ctx.getSharedPreferences("warp", Context.MODE_PRIVATE) }
     var dock by remember {
@@ -240,7 +341,13 @@ fun WarpApp() {
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
-            beyondBoundsPageCount = 1,
+            beyondBoundsPageCount = 0,
+            // Interior horizontal gestures belong to the web app on web
+            // pages (month swipe, task/inbox row swipe); page changes
+            // there happen via the edge strips below. Native HA/Main
+            // swipe normally. Keyed on settledPage so a swipe from Main
+            // into Calendar is not cancelled mid-gesture.
+            userScrollEnabled = PAGES[settledPage].url == null,
         ) { page ->
             val warpPage = PAGES[page]
             if (page == 0) {
@@ -266,11 +373,6 @@ fun WarpApp() {
                         onSwipeDown = { expandNotifications(ctx) },
                         ssoUser = ssoUser,
                         onSignIn = { signInOpen = true },
-                        onSignOut = {
-                            Sso.signOut(ctx)
-                            ssoUser = null
-                            webViews.values.forEach { it.reload() }
-                        },
                         onGoPage = { name ->
                             val idx = PAGES.indexOfFirst { it.name == name }
                             if (idx >= 0) {
@@ -280,14 +382,57 @@ fun WarpApp() {
                     )
                 }
             } else {
-                AndroidView(
-                    factory = {
-                        webViews.getOrPut(warpPage.url) {
-                            makeWebView(ctx, warpPage.url)
+                Box(modifier = Modifier.fillMaxSize().background(BG)) {
+                    if (webViews.containsKey(warpPage.url) ||
+                        settledPage == page
+                    ) {
+                        AndroidView(
+                            factory = {
+                                webViews.getOrPut(warpPage.url) {
+                                    makeWebView(ctx, warpPage.url) {
+                                        themeState.value
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "Loading ${warpPage.name}…",
+                                color = MUTED, fontSize = 15.sp,
+                            )
                         }
-                    },
-                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
-                )
+                    }
+                    // Edge strips: page change from web pages only here.
+                    EdgeStrip(
+                        alignment = Alignment.CenterStart,
+                        onSwipe = {
+                            if (page > 0) {
+                                scope.launch {
+                                    pager.animateScrollToPage(page - 1)
+                                }
+                            }
+                        },
+                        direction = 1,
+                    )
+                    EdgeStrip(
+                        alignment = Alignment.CenterEnd,
+                        onSwipe = {
+                            if (page < PAGES.lastIndex) {
+                                scope.launch {
+                                    pager.animateScrollToPage(page + 1)
+                                }
+                            }
+                        },
+                        direction = -1,
+                    )
+                }
             }
         }
 
@@ -310,6 +455,14 @@ fun WarpApp() {
                     query = ""
                     overlayUrl = url
                 },
+                ssoUser = ssoUser,
+                onSignOut = {
+                    Sso.signOut(ctx)
+                    ssoUser = null
+                    drawerOpen = false
+                    query = ""
+                    webViews.values.forEach { it.reload() }
+                },
                 onPin = { app ->
                     val next = (dock.filter { it != app.packageName } +
                         app.packageName).takeLast(4)
@@ -319,18 +472,42 @@ fun WarpApp() {
             )
         }
 
-        // Universal-search result / sign-in overlay, same cookie store.
+        // Universal-search result overlay, same cookie store. Close pill
+        // sits in its own top row so it never overlaps page content.
         overlayUrl?.let { url ->
-            Box(
+            Column(
                 modifier = Modifier.fillMaxSize().background(BG),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(radius))
+                            .background(glass)
+                            .border(
+                                1.dp, Color.White.copy(alpha = 0.08f),
+                                RoundedCornerShape(radius),
+                            )
+                            .clickable { overlayUrl = null }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text("Close", color = Color.White, fontSize = 14.sp)
+                    }
+                }
                 AndroidView(
                     factory = {
-                        val web = makeWebView(ctx, url)
+                        val web = makeWebView(ctx, url) { themeState.value }
+                        val baseClient = web.webViewClient
                         web.webViewClient = object : WebViewClient() {
                             override fun onPageFinished(
                                 view: WebView?, finishedUrl: String?,
                             ) {
+                                baseClient.onPageFinished(view, finishedUrl)
                                 Sso.tokenSeedScript(ctx, url)?.let { script ->
                                     view?.evaluateJavascript(script, null)
                                 }
@@ -338,20 +515,9 @@ fun WarpApp() {
                         }
                         web
                     },
-                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                        .navigationBarsPadding(),
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(14.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .clickable { overlayUrl = null }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                ) {
-                    Text("Close", color = Color.White, fontSize = 14.sp)
-                }
             }
         }
 
@@ -369,6 +535,38 @@ fun WarpApp() {
     }
 }
 
+/**
+ * Transparent edge strip on web pages: a horizontal drag starting here
+ * changes page (direction +1 = drag right to previous, -1 = drag left to
+ * next); everywhere else the web app owns horizontal gestures.
+ */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.EdgeStrip(
+    alignment: Alignment,
+    direction: Int,
+    onSwipe: () -> Unit,
+) {
+    var dragTotal by remember { mutableStateOf(0f) }
+    Box(
+        modifier = Modifier
+            .align(alignment)
+            .width(28.dp)
+            .fillMaxHeight()
+            .pointerInput(direction) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragTotal = 0f },
+                    onDragEnd = {
+                        if (dragTotal * direction > 90f) onSwipe()
+                        dragTotal = 0f
+                    },
+                    onHorizontalDrag = { _, amount ->
+                        dragTotal += amount
+                    },
+                )
+            },
+    )
+}
+
 @Composable
 fun HomeScreen(
     theme: FleetTheme,
@@ -383,7 +581,6 @@ fun HomeScreen(
     onSwipeDown: () -> Unit,
     ssoUser: String?,
     onSignIn: () -> Unit,
-    onSignOut: () -> Unit,
     onGoPage: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -394,6 +591,7 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { dragTotal = 0f },
@@ -502,16 +700,6 @@ fun HomeScreen(
 
         Spacer(Modifier.weight(1f))
 
-        if (ssoUser != null) {
-            Text(
-                "Signed in as $ssoUser · Sign out",
-                color = MUTED, fontSize = 13.sp,
-                modifier = Modifier
-                    .clickable { onSignOut() }
-                    .padding(vertical = 6.dp),
-            )
-        }
-
         // Universal search pill
         Box(
             modifier = Modifier
@@ -543,10 +731,20 @@ fun HomeScreen(
                 .border(1.dp, Color.White.copy(alpha = 0.08f),
                     RoundedCornerShape(radius))
                 .padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.Center,
         ) {
-            dockApps.take(4).forEach { app ->
-                AppIcon(app, 52.dp) { Fleet.launchApp(ctx, app.packageName) }
+            dockApps.take(4).forEachIndexed { index, app ->
+                if (index > 0) Spacer(Modifier.width(28.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    AppIcon(app, 48.dp) {
+                        Fleet.launchApp(ctx, app.packageName)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        app.label, color = MUTED, fontSize = 11.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(28.dp))
@@ -601,6 +799,8 @@ fun Drawer(
     onQuery: (String) -> Unit,
     onLaunch: (AppEntry) -> Unit,
     onOpenUrl: (String) -> Unit,
+    ssoUser: String?,
+    onSignOut: () -> Unit,
     onPin: (AppEntry) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -633,8 +833,10 @@ fun Drawer(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(BG.copy(alpha = 0.97f))
+            // Opaque: translucent drawer bled Main text through results.
+            .background(BG)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 16.dp),
     ) {
         Spacer(Modifier.height(12.dp))
@@ -679,7 +881,7 @@ fun Drawer(
             Spacer(Modifier.height(8.dp))
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -693,7 +895,7 @@ fun Drawer(
                 }
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 if (filtered.isNotEmpty()) {
                     item {
                         GroupHeader("Apps", theme)
@@ -784,6 +986,16 @@ fun Drawer(
                 item { Spacer(Modifier.height(32.dp)) }
             }
         }
+
+        if (ssoUser != null) {
+            Text(
+                "Sign out",
+                color = MUTED, fontSize = 13.sp,
+                modifier = Modifier
+                    .clickable { onSignOut() }
+                    .padding(vertical = 14.dp),
+            )
+        }
     }
 }
 
@@ -847,8 +1059,9 @@ fun SignInOverlay(
     var status by remember { mutableStateOf<String?>(null) }
 
     Box(
-        modifier = Modifier.fillMaxSize().background(BG.copy(alpha = 0.97f))
-            .statusBarsPadding().padding(horizontal = 24.dp),
+        modifier = Modifier.fillMaxSize().background(BG)
+            .statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -1016,6 +1229,7 @@ fun HaScreen(
                 ),
             )
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1029,7 +1243,14 @@ fun HaScreen(
             ]?.state
             Text(
                 listOfNotNull(
-                    person?.let { "Riley: $it" },
+                    person?.let {
+                        when (it) {
+                            "home" -> "Home"
+                            "not_home" -> "Away"
+                            else -> it.replace('_', ' ')
+                                .replaceFirstChar { c -> c.uppercase() }
+                        }
+                    },
                     occupancy?.let {
                         "Living room: " + if (it == "on") "occupied" else "empty"
                     },
@@ -1064,7 +1285,7 @@ fun HaScreen(
                                 fontSize = 13.sp)
                         }
                         Spacer(Modifier.weight(1f))
-                        TempButton("−", theme) {
+                        TempButton("−", theme, glass, radius) {
                             act {
                                 Ha.setTemp(
                                     climate.attrs.optInt("temperature") - 1,
@@ -1072,7 +1293,7 @@ fun HaScreen(
                             }
                         }
                         Spacer(Modifier.size(8.dp))
-                        TempButton("+", theme) {
+                        TempButton("+", theme, glass, radius) {
                             act {
                                 Ha.setTemp(
                                     climate.attrs.optInt("temperature") + 1,
@@ -1112,7 +1333,7 @@ fun HaScreen(
                     label = "75\" TV",
                     stateText = tv.state.replaceFirstChar { it.uppercase() },
                     isOn = tv.state != "off" && tv.state != "unavailable",
-                    enabled = true,
+                    enabled = tv.state != "unavailable",
                     theme = theme, glass = glass, radius = radius,
                 ) {
                     act { Ha.tvPower(tv.state == "off") }
@@ -1198,13 +1419,25 @@ fun HaScreen(
 }
 
 @Composable
-fun TempButton(label: String, theme: FleetTheme, onClick: () -> Unit) {
+fun TempButton(
+    label: String,
+    theme: FleetTheme,
+    glass: Color,
+    radius: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+) {
     Box(
-        modifier = Modifier.size(48.dp).clip(CircleShape)
-            .background(theme.accent).clickable { onClick() },
+        modifier = Modifier.size(44.dp)
+            .clip(RoundedCornerShape(radius))
+            .background(glass)
+            .border(
+                1.dp, theme.accent.copy(alpha = 0.5f),
+                RoundedCornerShape(radius),
+            )
+            .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = Color.Black, fontSize = 24.sp,
+        Text(label, color = theme.accent, fontSize = 22.sp,
             fontWeight = FontWeight.Bold)
     }
 }
@@ -1223,6 +1456,7 @@ fun HaRow(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(RoundedCornerShape(radius)).background(glass)
             .border(1.dp, Color.White.copy(alpha = 0.08f),
                 RoundedCornerShape(radius))
@@ -1239,8 +1473,11 @@ fun HaRow(
             modifier = Modifier.size(width = 52.dp, height = 30.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(
-                    if (isOn) theme.accent
-                    else Color.White.copy(alpha = 0.15f),
+                    when {
+                        !enabled -> Color.White.copy(alpha = 0.06f)
+                        isOn -> theme.accent
+                        else -> Color.White.copy(alpha = 0.15f)
+                    },
                 )
                 .padding(3.dp),
             contentAlignment = if (isOn) Alignment.CenterEnd
@@ -1248,7 +1485,13 @@ fun HaRow(
         ) {
             Box(
                 modifier = Modifier.size(24.dp).clip(CircleShape)
-                    .background(if (isOn) Color.Black else Color.White),
+                    .background(
+                        when {
+                            !enabled -> MUTED
+                            isOn -> Color.Black
+                            else -> Color.White
+                        },
+                    ),
             )
         }
     }
