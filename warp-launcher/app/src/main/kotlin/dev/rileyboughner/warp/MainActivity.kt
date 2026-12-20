@@ -26,7 +26,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,9 +99,11 @@ private val PAGES = listOf(
     // Native custom HA frontend, not stock HA UI.
     WarpPage("Home Assistant", null),
     WarpPage("Main", null),
-    WarpPage("Calendar", "https://calendar.rileyboughner.dev"),
-    WarpPage("Todo", "https://tasks.rileyboughner.dev"),
-    WarpPage("Inbox", "https://inbox.rileyboughner.dev"),
+    // Native pages (Pages.kt): WebView embedding of the standalone
+    // calendar./tasks./inbox. shells never painted their body.
+    WarpPage("Calendar", null),
+    WarpPage("Todo", null),
+    WarpPage("Inbox", null),
     WarpPage("Dashboard", "https://dashboard.rileyboughner.dev"),
 )
 private const val MAIN_PAGE = 1
@@ -246,25 +247,12 @@ fun WarpApp() {
     // One kept-alive WebView per web page: session + scroll survive swipes.
     val webViews = remember { HashMap<String, WebView>() }
     val themeState = rememberUpdatedState(theme)
-    // Page the pager last settled on. WebViews are only created once their
-    // page is settled and fully visible: creating them offscreen in
-    // beyond-bounds pages left Calendar/Todo/Inbox lists blank (the apps
-    // measured a hidden/zero viewport and never populated).
-    var settledPage by remember { mutableStateOf(MAIN_PAGE) }
     LaunchedEffect(pager.isScrollInProgress, pager.currentPage) {
         if (!pager.isScrollInProgress) {
-            settledPage = pager.currentPage
             PAGES.getOrNull(pager.currentPage)?.url?.let { url ->
                 webViews[url]?.let { web ->
                     web.onResume()
                     web.resumeTimers()
-                    web.requestLayout()
-                    web.invalidate()
-                    web.evaluateJavascript(
-                        "window.dispatchEvent(new Event('resize'));" +
-                            warpTokenScript(themeState.value),
-                        null,
-                    )
                 }
             }
             CookieManager.getInstance().flush()
@@ -341,17 +329,19 @@ fun WarpApp() {
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
-            beyondBoundsPageCount = 0,
-            // Interior horizontal gestures belong to the web app on web
-            // pages (month swipe, task/inbox row swipe); page changes
-            // there happen via the edge strips below. Native HA/Main
-            // swipe normally. Keyed on settledPage so a swipe from Main
-            // into Calendar is not cancelled mid-gesture.
-            userScrollEnabled = PAGES[settledPage].url == null,
+            // Neighbors pre-created so swipes are instant; normal pager
+            // swipe on every page (edge-swipe paging in 0.3.0 was worse).
+            beyondBoundsPageCount = 1,
         ) { page ->
             val warpPage = PAGES[page]
             if (page == 0) {
                 HaScreen(theme = theme, glass = glass, radius = radius)
+            } else if (warpPage.name == "Calendar") {
+                CalendarScreen(theme = theme, glass = glass, radius = radius)
+            } else if (warpPage.name == "Todo") {
+                TodoScreen(theme = theme, glass = glass, radius = radius)
+            } else if (warpPage.name == "Inbox") {
+                InboxScreen(theme = theme, glass = glass, radius = radius)
             } else if (warpPage.url == null) {
                 Box(
                     modifier = Modifier
@@ -382,55 +372,20 @@ fun WarpApp() {
                     )
                 }
             } else {
+                // Dashboard: the one remaining WebView page (renders
+                // fine; Calendar/Todo/Inbox are native now).
                 Box(modifier = Modifier.fillMaxSize().background(BG)) {
-                    if (webViews.containsKey(warpPage.url) ||
-                        settledPage == page
-                    ) {
-                        AndroidView(
-                            factory = {
-                                webViews.getOrPut(warpPage.url) {
-                                    makeWebView(ctx, warpPage.url) {
-                                        themeState.value
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                                .statusBarsPadding()
-                                .navigationBarsPadding(),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "Loading ${warpPage.name}…",
-                                color = MUTED, fontSize = 15.sp,
-                            )
-                        }
-                    }
-                    // Edge strips: page change from web pages only here.
-                    EdgeStrip(
-                        alignment = Alignment.CenterStart,
-                        onSwipe = {
-                            if (page > 0) {
-                                scope.launch {
-                                    pager.animateScrollToPage(page - 1)
+                    AndroidView(
+                        factory = {
+                            webViews.getOrPut(warpPage.url!!) {
+                                makeWebView(ctx, warpPage.url) {
+                                    themeState.value
                                 }
                             }
                         },
-                        direction = 1,
-                    )
-                    EdgeStrip(
-                        alignment = Alignment.CenterEnd,
-                        onSwipe = {
-                            if (page < PAGES.lastIndex) {
-                                scope.launch {
-                                    pager.animateScrollToPage(page + 1)
-                                }
-                            }
-                        },
-                        direction = -1,
+                        modifier = Modifier.fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding(),
                     )
                 }
             }
@@ -533,38 +488,6 @@ fun WarpApp() {
             )
         }
     }
-}
-
-/**
- * Transparent edge strip on web pages: a horizontal drag starting here
- * changes page (direction +1 = drag right to previous, -1 = drag left to
- * next); everywhere else the web app owns horizontal gestures.
- */
-@Composable
-fun androidx.compose.foundation.layout.BoxScope.EdgeStrip(
-    alignment: Alignment,
-    direction: Int,
-    onSwipe: () -> Unit,
-) {
-    var dragTotal by remember { mutableStateOf(0f) }
-    Box(
-        modifier = Modifier
-            .align(alignment)
-            .width(28.dp)
-            .fillMaxHeight()
-            .pointerInput(direction) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragTotal = 0f },
-                    onDragEnd = {
-                        if (dragTotal * direction > 90f) onSwipe()
-                        dragTotal = 0f
-                    },
-                    onHorizontalDrag = { _, amount ->
-                        dragTotal += amount
-                    },
-                )
-            },
-    )
 }
 
 @Composable

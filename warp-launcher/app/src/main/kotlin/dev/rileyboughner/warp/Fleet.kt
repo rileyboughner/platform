@@ -178,12 +178,14 @@ object Fleet {
         }
     }
 
-    private data class Collection(val href: String, val isTasks: Boolean)
+    private data class Collection(
+        val href: String, val isTasks: Boolean, val name: String,
+    )
 
     private fun collections(): List<Collection> {
         val body = """<?xml version="1.0" encoding="utf-8"?>
 <D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
-  <D:prop><D:resourcetype/><C:supported-calendar-component-set/></D:prop>
+  <D:prop><D:displayname/><D:resourcetype/><C:supported-calendar-component-set/></D:prop>
 </D:propfind>"""
         val xml = dav("PROPFIND", "$LOOM/dav/calendars/$USER/", body) ?: return emptyList()
         val out = ArrayList<Collection>()
@@ -194,9 +196,62 @@ object Fleet {
             if (!href.contains("/dav/calendars/")) continue
             val isTasks = chunk.contains("VTODO")
             val isEvents = chunk.contains("VEVENT")
-            if (isTasks || isEvents) out.add(Collection(href, isTasks))
+            val name = Regex("<D:displayname>([^<]*)</D:displayname>")
+                .find(chunk)?.groupValues?.get(1)?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: href.trimEnd('/').substringAfterLast('/')
+            if (isTasks || isEvents) out.add(Collection(href, isTasks, name))
         }
         return out
+    }
+
+    private data class DavItem(val href: String, val etag: String?, val ics: String)
+
+    private fun reportItems(
+        href: String, component: String, filter: String,
+    ): List<DavItem> {
+        val body = """<?xml version="1.0" encoding="utf-8"?>
+<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:prop><D:getetag/><C:calendar-data/></D:prop>
+  <C:filter><C:comp-filter name="VCALENDAR">
+    <C:comp-filter name="$component">$filter</C:comp-filter>
+  </C:comp-filter></C:filter>
+</C:calendar-query>"""
+        val url = if (href.startsWith("http")) href else LOOM + href
+        val xml = dav("REPORT", url, body) ?: return emptyList()
+        val out = ArrayList<DavItem>()
+        for (chunk in xml.split("<D:response>").drop(1)) {
+            val itemHref = Regex("<D:href>([^<]+)</D:href>")
+                .find(chunk)?.groupValues?.get(1) ?: continue
+            val ics = Regex(
+                "<C:calendar-data[^>]*>(.*?)</C:calendar-data>",
+                RegexOption.DOT_MATCHES_ALL,
+            ).find(chunk)?.groupValues?.get(1)
+                ?.replace("&lt;", "<")?.replace("&gt;", ">")
+                ?.replace("&amp;", "&")?.trim() ?: continue
+            val etag = Regex("<D:getetag>([^<]*)</D:getetag>")
+                .find(chunk)?.groupValues?.get(1)?.trim()
+            out.add(DavItem(itemHref, etag, ics))
+        }
+        return out
+    }
+
+    private fun davPut(url: String, ics: String, etag: String?): Boolean {
+        val password = BuildConfig.LOOM_APP_PASSWORD
+        if (password.isEmpty()) return false
+        val creds = Base64.encodeToString(
+            "$USER:$password".toByteArray(), Base64.NO_WRAP,
+        )
+        val builder = Request.Builder()
+            .url(if (url.startsWith("http")) url else LOOM + url)
+            .put(ics.toRequestBody("text/calendar; charset=utf-8".toMediaType()))
+            .header("Authorization", "Basic $creds")
+        if (!etag.isNullOrBlank()) builder.header("If-Match", etag)
+        return try {
+            http.newCall(builder.build()).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun report(href: String, component: String, filter: String): List<String> {
@@ -410,4 +465,225 @@ object Fleet {
             loaded = true,
         )
     }
+
+    // ---------- Native Calendar / Todo pages (CalDAV) ----------
+    // WebView embedding of calendar./tasks. painted chrome but never
+    // the body on Riley's Pixel across two fix attempts; native pages
+    // like the HA page are the seamless answer.
+
+    data class WarpTask(
+        val title: String,
+        val due: Instant?,
+        val priority: Int,
+        val category: String,
+        val href: String,
+        val etag: String?,
+        val ics: String,
+    )
+
+    data class WarpEvent(
+        val title: String,
+        val start: Instant,
+        val end: Instant?,
+        val allDay: Boolean,
+        val category: String,
+        val location: String?,
+    )
+
+    suspend fun fetchTasks(): List<WarpTask>? = withContext(Dispatchers.IO) {
+        val cols = collections().filter { it.isTasks }
+        if (cols.isEmpty()) return@withContext null
+        val out = ArrayList<WarpTask>()
+        for (col in cols) {
+            for (item in reportItems(col.href, "VTODO", "")) {
+                val status = field(item.ics, "STATUS")?.uppercase()
+                if (status == "COMPLETED" || status == "CANCELLED") continue
+                if (field(item.ics, "COMPLETED") != null) continue
+                val title = field(item.ics, "SUMMARY") ?: continue
+                out.add(
+                    WarpTask(
+                        title = title.replace("\\,", ",").replace("\\n", " "),
+                        due = field(item.ics, "DUE")?.let { parseIcsDate(it) },
+                        priority = field(item.ics, "PRIORITY")
+                            ?.toIntOrNull() ?: 0,
+                        category = col.name,
+                        href = item.href,
+                        etag = item.etag,
+                        ics = item.ics,
+                    ),
+                )
+            }
+        }
+        out.sortedWith(
+            compareBy(nullsLast()) { it.due },
+        )
+    }
+
+    suspend fun completeTask(task: WarpTask): Boolean =
+        withContext(Dispatchers.IO) {
+            val stamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+                .withZone(ZoneOffset.UTC).format(Instant.now())
+            val kept = task.ics.lines().filter { line ->
+                val key = line.substringBefore(':').substringBefore(';')
+                    .uppercase()
+                key !in setOf("STATUS", "COMPLETED", "PERCENT-COMPLETE")
+            }
+            val updated = kept.joinToString("\r\n").replace(
+                "END:VTODO",
+                "STATUS:COMPLETED\r\nCOMPLETED:$stamp\r\n" +
+                    "PERCENT-COMPLETE:100\r\nEND:VTODO",
+            )
+            davPut(task.href, updated, task.etag)
+        }
+
+    suspend fun addTask(title: String): Boolean = withContext(Dispatchers.IO) {
+        val cols = collections().filter { it.isTasks }
+        val col = cols.firstOrNull { it.name.equals("Personal", true) }
+            ?: cols.firstOrNull() ?: return@withContext false
+        val uid = java.util.UUID.randomUUID().toString() + "@warp"
+        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+            .withZone(ZoneOffset.UTC).format(Instant.now())
+        val summary = title.replace("\\", "\\\\").replace(",", "\\,")
+            .replace(";", "\\;").replace("\n", "\\n")
+        val ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" +
+            "PRODID:-//Warp//EN\r\nBEGIN:VTODO\r\nUID:$uid\r\n" +
+            "DTSTAMP:$stamp\r\nSUMMARY:$summary\r\n" +
+            "STATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+        davPut(col.href.trimEnd('/') + "/$uid.ics", ics, null)
+    }
+
+    /** All occurrences of an event inside [from, to], EXDATE-aware. */
+    private fun occurrences(
+        ics: String, start: Instant, from: Instant, to: Instant,
+    ): List<Instant> {
+        val rrule = field(ics, "RRULE")
+            ?: return if (!start.isBefore(from) && start.isBefore(to)) {
+                listOf(start)
+            } else {
+                emptyList()
+            }
+        val parts = rrule.split(';').mapNotNull {
+            val kv = it.split('=', limit = 2)
+            if (kv.size == 2) kv[0].uppercase() to kv[1].uppercase() else null
+        }.toMap()
+        val freq = parts["FREQ"] ?: return emptyList()
+        val interval = parts["INTERVAL"]?.toIntOrNull() ?: 1
+        val count = parts["COUNT"]?.toIntOrNull()
+        val until = parts["UNTIL"]?.let { parseIcsDate(it) }
+        val byDay = parts["BYDAY"]?.split(',')
+            ?.map { it.takeLast(2) }?.toSet()
+        val exdates = fields(ics, "EXDATE")
+            .mapNotNull { parseIcsDate(it) }.toSet()
+        val zone = ZoneId.systemDefault()
+        val startDt = start.atZone(zone)
+        val dayNames = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+        val out = ArrayList<Instant>()
+        var seen = 0
+        var date = if (count == null) {
+            maxOf(
+                startDt.toLocalDate(),
+                from.atZone(zone).toLocalDate().minusDays(8),
+            )
+        } else {
+            startDt.toLocalDate()
+        }
+        val limit = to.atZone(zone).toLocalDate().plusDays(1)
+        var guard = 0
+        while (!date.isAfter(limit) && guard++ < 6000) {
+            val matches = when (freq) {
+                "DAILY" -> {
+                    val days = java.time.temporal.ChronoUnit.DAYS.between(
+                        startDt.toLocalDate(), date,
+                    )
+                    days % interval == 0L &&
+                        (byDay == null ||
+                            dayNames[date.dayOfWeek.value - 1] in byDay)
+                }
+                "WEEKLY" -> {
+                    val weeks = java.time.temporal.ChronoUnit.WEEKS.between(
+                        startDt.toLocalDate().with(java.time.DayOfWeek.MONDAY),
+                        date.with(java.time.DayOfWeek.MONDAY),
+                    )
+                    weeks % interval == 0L &&
+                        dayNames[date.dayOfWeek.value - 1] in
+                        (byDay ?: setOf(
+                            dayNames[startDt.dayOfWeek.value - 1],
+                        ))
+                }
+                "MONTHLY" -> {
+                    val months = java.time.temporal.ChronoUnit.MONTHS.between(
+                        startDt.toLocalDate().withDayOfMonth(1),
+                        date.withDayOfMonth(1),
+                    )
+                    months % interval == 0L &&
+                        date.dayOfMonth == startDt.dayOfMonth
+                }
+                "YEARLY" -> {
+                    val years = (date.year - startDt.year).toLong()
+                    years % interval == 0L &&
+                        date.month == startDt.month &&
+                        date.dayOfMonth == startDt.dayOfMonth
+                }
+                else -> false
+            }
+            if (matches && !date.isBefore(startDt.toLocalDate())) {
+                val occ = date.atTime(startDt.toLocalTime())
+                    .atZone(zone).toInstant()
+                if (until != null && occ.isAfter(until)) break
+                seen++
+                if (count != null && seen > count) break
+                if (!occ.isBefore(from) && occ.isBefore(to) &&
+                    occ !in exdates
+                ) {
+                    out.add(occ)
+                }
+            }
+            date = date.plusDays(1)
+        }
+        return out
+    }
+
+    suspend fun fetchEvents(days: Long = 60): List<WarpEvent>? =
+        withContext(Dispatchers.IO) {
+            val cols = collections().filter { !it.isTasks }
+            if (cols.isEmpty()) return@withContext null
+            val zone = ZoneId.systemDefault()
+            val from = LocalDate.now(zone).atStartOfDay(zone).toInstant()
+            val to = from.plusSeconds(days * 24 * 3600)
+            val fmt = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+                .withZone(ZoneOffset.UTC)
+            // Query a wider window so recurring series that started
+            // long ago are returned, then expand locally.
+            val range = """<C:time-range start="${
+                fmt.format(from.minusSeconds(370L * 24 * 3600))
+            }" end="${fmt.format(to)}"/>"""
+            val out = ArrayList<WarpEvent>()
+            for (col in cols) {
+                for (ics in report(col.href, "VEVENT", range)) {
+                    val startRaw = field(ics, "DTSTART") ?: continue
+                    val dtstart = parseIcsDate(startRaw) ?: continue
+                    val dtend = field(ics, "DTEND")?.let { parseIcsDate(it) }
+                    val duration = if (dtend != null) {
+                        dtend.epochSecond - dtstart.epochSecond
+                    } else {
+                        3600L
+                    }
+                    val title = field(ics, "SUMMARY") ?: "(no title)"
+                    for (occ in occurrences(ics, dtstart, from, to)) {
+                        out.add(
+                            WarpEvent(
+                                title = title.replace("\\,", ","),
+                                start = occ,
+                                end = occ.plusSeconds(duration),
+                                allDay = !startRaw.contains("T"),
+                                category = col.name,
+                                location = field(ics, "LOCATION")
+                                    ?.replace("\\,", ","),
+                            ),
+                        )
+                    }
+                }
+            }
+            out.sortedBy { it.start }
+        }
 }
