@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.MediaMetadata
+import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Bundle
@@ -53,7 +55,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +78,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -126,7 +133,21 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-data class NowPlaying(val title: String, val artist: String?, val pkg: String)
+data class NowPlaying(
+    val title: String,
+    val artist: String?,
+    val pkg: String,
+    val playing: Boolean,
+    val positionMs: Long,
+    val durationMs: Long,
+    val artwork: Bitmap?,
+    val controller: MediaController,
+)
+
+/** True once Riley grants Warp notification access (media sessions). */
+fun hasNotificationAccess(ctx: Context): Boolean =
+    androidx.core.app.NotificationManagerCompat
+        .getEnabledListenerPackages(ctx).contains(ctx.packageName)
 
 fun readNowPlaying(ctx: Context): NowPlaying? {
     return try {
@@ -135,13 +156,40 @@ fun readNowPlaying(ctx: Context): NowPlaying? {
         val sessions = manager.getActiveSessions(component)
         val active = sessions.firstOrNull {
             it.playbackState?.state == PlaybackState.STATE_PLAYING
+        } ?: sessions.firstOrNull {
+            it.playbackState?.state == PlaybackState.STATE_PAUSED
         } ?: sessions.firstOrNull()
         val meta = active?.metadata ?: return null
-        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE) ?: return null
+        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: return null
+        val state = active.playbackState
+        val position = if (state != null &&
+            state.state == PlaybackState.STATE_PLAYING
+        ) {
+            val elapsed = android.os.SystemClock.elapsedRealtime() -
+                state.lastPositionUpdateTime
+            state.position + (elapsed * state.playbackSpeed).toLong()
+        } else {
+            state?.position ?: 0L
+        }
         NowPlaying(
             title = title,
-            artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST),
+            artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                ?: meta.getString(
+                    MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,
+                ),
             pkg = active.packageName,
+            playing = state?.state == PlaybackState.STATE_PLAYING,
+            positionMs = position.coerceAtLeast(0L),
+            durationMs = meta.getLong(
+                MediaMetadata.METADATA_KEY_DURATION,
+            ).coerceAtLeast(0L),
+            artwork = meta.getBitmap(
+                MediaMetadata.METADATA_KEY_ALBUM_ART,
+            ) ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
+            controller = active,
         )
     } catch (e: Exception) {
         null
@@ -295,7 +343,7 @@ fun WarpApp() {
     }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(10_000)
+            delay(1_000)
             tick++
             nowPlaying = readNowPlaying(ctx)
         }
@@ -331,7 +379,7 @@ fun WarpApp() {
             modifier = Modifier.fillMaxSize(),
             // Neighbors pre-created so swipes are instant; normal pager
             // swipe on every page (edge-swipe paging in 0.3.0 was worse).
-            beyondBoundsPageCount = 1,
+            beyondViewportPageCount = 1,
         ) { page ->
             val warpPage = PAGES[page]
             if (page == 0) {
@@ -584,27 +632,42 @@ fun HomeScreen(
         }
 
         if (nowPlaying != null) {
+            PlayerCard(
+                theme = theme, glass = glass, radius = radius,
+                nowPlaying = nowPlaying,
+                onOpenApp = {
+                    if (!Fleet.launchApp(ctx, nowPlaying.pkg)) {
+                        Fleet.launchFleet(
+                            ctx,
+                            FLEET_APPS.first { it.name == "Weave" },
+                            apps,
+                        )
+                    }
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+        } else if (!hasNotificationAccess(ctx)) {
             GlanceCard(glass, radius, onClick = {
-                if (!Fleet.launchApp(ctx, nowPlaying.pkg)) {
-                    Fleet.launchFleet(
-                        ctx,
-                        FLEET_APPS.first { it.name == "Weave" },
-                        apps,
+                try {
+                    ctx.startActivity(
+                        Intent(
+                            android.provider.Settings
+                                .ACTION_NOTIFICATION_LISTENER_SETTINGS,
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
+                } catch (e: Exception) {
+                    // Settings route missing; card just no-ops.
                 }
             }) {
-                Text("NOW PLAYING", color = theme.accent, fontSize = 11.sp,
+                Text("PLAYER", color = theme.accent, fontSize = 11.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Show what's playing here", color = Color.White,
+                    fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    nowPlaying.title,
-                    color = Color.White, fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    "Tap to enable Warp in notification access — " +
+                        "one time, then music/podcasts show on Main",
+                    color = MUTED, fontSize = 13.sp,
                 )
-                nowPlaying.artist?.let {
-                    Text(it, color = MUTED, fontSize = 13.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -671,6 +734,154 @@ fun HomeScreen(
             }
         }
         Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
+fun PlayerCard(
+    theme: FleetTheme,
+    glass: Color,
+    radius: androidx.compose.ui.unit.Dp,
+    nowPlaying: NowPlaying,
+    onOpenApp: () -> Unit,
+) {
+    val controls = nowPlaying.controller.transportControls
+    var scrubbing by remember(nowPlaying.title) {
+        mutableStateOf<Float?>(null)
+    }
+    fun fmt(ms: Long): String {
+        val total = (ms / 1000).coerceAtLeast(0)
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val sec = total % 60
+        return if (h > 0) {
+            "%d:%02d:%02d".format(h, m, sec)
+        } else {
+            "%d:%02d".format(m, sec)
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(radius))
+            .background(glass)
+            .border(1.dp, Color.White.copy(alpha = 0.08f),
+                RoundedCornerShape(radius))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+                .clickable { onOpenApp() },
+        ) {
+            nowPlaying.artwork?.let { art ->
+                Image(
+                    bitmap = art.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.size(52.dp)
+                        .clip(RoundedCornerShape(radius)),
+                )
+                Spacer(Modifier.width(14.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (nowPlaying.playing) "NOW PLAYING" else "PAUSED",
+                    color = theme.accent, fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.sp,
+                )
+                Text(
+                    nowPlaying.title,
+                    color = Color.White, fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                nowPlaying.artist?.let {
+                    Text(it, color = MUTED, fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (nowPlaying.durationMs > 0) {
+            val fraction = scrubbing ?: (
+                nowPlaying.positionMs.toFloat() /
+                    nowPlaying.durationMs.toFloat()
+                ).coerceIn(0f, 1f)
+            Slider(
+                value = fraction,
+                onValueChange = { scrubbing = it },
+                onValueChangeFinished = {
+                    scrubbing?.let {
+                        controls.seekTo(
+                            (it * nowPlaying.durationMs).toLong(),
+                        )
+                    }
+                    scrubbing = null
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = theme.accent,
+                    activeTrackColor = theme.accent,
+                    inactiveTrackColor =
+                        Color.White.copy(alpha = 0.18f),
+                ),
+                modifier = Modifier.fillMaxWidth().height(28.dp),
+            )
+            Row {
+                Text(
+                    fmt(
+                        scrubbing?.let {
+                            (it * nowPlaying.durationMs).toLong()
+                        } ?: nowPlaying.positionMs,
+                    ),
+                    color = MUTED, fontSize = 12.sp,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(fmt(nowPlaying.durationMs), color = MUTED,
+                    fontSize = 12.sp)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlayerButton("⏮", theme, glass, radius, 48.dp) {
+                controls.skipToPrevious()
+            }
+            Spacer(Modifier.width(18.dp))
+            PlayerButton(
+                if (nowPlaying.playing) "⏸" else "▶",
+                theme, glass, radius, 60.dp,
+            ) {
+                if (nowPlaying.playing) controls.pause()
+                else controls.play()
+            }
+            Spacer(Modifier.width(18.dp))
+            PlayerButton("⏭", theme, glass, radius, 48.dp) {
+                controls.skipToNext()
+            }
+        }
+    }
+}
+
+@Composable
+fun PlayerButton(
+    glyph: String,
+    theme: FleetTheme,
+    glass: Color,
+    radius: androidx.compose.ui.unit.Dp,
+    size: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier.size(size)
+            .clip(CircleShape)
+            .background(glass)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(glyph, color = theme.accent, fontSize = 22.sp)
     }
 }
 
@@ -1113,6 +1324,7 @@ private val HA_AUTOMATIONS = listOf(
     // Morning ramp intentionally excluded: disabled by Riley, stays off.
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HaScreen(
     theme: FleetTheme,
@@ -1122,12 +1334,15 @@ fun HaScreen(
     val scope = rememberCoroutineScope()
     var states by remember { mutableStateOf<Map<String, HaEntity>>(emptyMap()) }
     var loaded by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshTick by remember { mutableStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(refreshTick) {
         while (true) {
             val fresh = Ha.states()
             if (fresh.isNotEmpty()) states = fresh
             loaded = true
+            refreshing = false
             delay(15_000)
         }
     }
@@ -1143,14 +1358,22 @@ fun HaScreen(
         }
     }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            refreshTick++
+        },
         modifier = Modifier.fillMaxSize()
             .background(
                 Brush.radialGradient(
                     colors = listOf(theme.accent.copy(alpha = 0.10f), BG),
                     radius = 1400f,
                 ),
-            )
+            ),
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 20.dp),
@@ -1338,6 +1561,7 @@ fun HaScreen(
         }
 
         item { Spacer(Modifier.height(36.dp)) }
+    }
     }
 }
 

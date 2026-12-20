@@ -108,27 +108,34 @@ object UniversalSearch {
         }
         json ?: return Partial()
         val hits = ArrayList<Hit>()
+        // Deep links: Loom search view auto-opens the exact item
+        // (open=event:<id> etc.), not just the app home.
+        fun loomHit(title: String, open: String): String =
+            "https://loom.rileyboughner.dev/?q=${enc(title)}" +
+                "&open=${enc(open)}#search"
         json.optJSONArray("events").objs().take(6).forEach {
-            hits.add(Hit("Calendar events", it.str("title") ?: return@forEach,
+            val title = it.str("title") ?: return@forEach
+            hits.add(Hit("Calendar events", title,
                 it.str("start")?.take(16)?.replace("T", " "),
-                "https://calendar.rileyboughner.dev"))
+                loomHit(title, "event:" + it.optString("id"))))
         }
         json.optJSONArray("tasks").objs().take(6).forEach {
-            hits.add(Hit("Tasks", it.str("title") ?: return@forEach,
+            val title = it.str("title") ?: return@forEach
+            hits.add(Hit("Tasks", title,
                 if (it.optBoolean("done")) "done" else it.str("due")?.take(10),
-                "https://tasks.rileyboughner.dev"))
+                loomHit(title, "task:" + it.optString("id"))))
         }
         json.optJSONArray("contacts").objs().take(6).forEach {
-            hits.add(Hit("Contacts",
-                it.str("fn") ?: it.str("name") ?: return@forEach,
-                it.optJSONArray("emails")?.optJSONObject(0)?.str("value")
+            val name = it.str("fn") ?: it.str("name") ?: return@forEach
+            hits.add(Hit("Contacts", name,
+                it.optJSONArray("emails")?.optString(0)?.takeIf { e -> e.isNotBlank() }
                     ?: it.str("org"),
-                "https://loom.rileyboughner.dev/#contacts"))
+                loomHit(name, "contact:" + it.optString("id"))))
         }
         json.optJSONArray("files").objs().take(8).forEach {
-            hits.add(Hit("Files", it.str("name") ?: return@forEach,
-                it.str("path"),
-                "https://loom.rileyboughner.dev/#files"))
+            val name = it.str("name") ?: return@forEach
+            hits.add(Hit("Files", name, it.str("path"),
+                loomHit(name, "file:" + (it.str("path") ?: name))))
         }
         return Partial(hits)
     }
@@ -138,8 +145,12 @@ object UniversalSearch {
         if (code == 401 || code == 403) return Partial(login = "Weave" to WEAVE)
         json ?: return Partial()
         val hits = json.optJSONArray("results").objs().take(8).mapNotNull {
-            Hit("Music", it.str("title") ?: return@mapNotNull null,
-                it.str("artist_name"), WEAVE)
+            val title = it.str("title") ?: return@mapNotNull null
+            val artist = it.str("artist_name")
+            val query = listOfNotNull(title, artist).joinToString(" ")
+            Hit("Music", title, artist,
+                "$WEAVE/?tab=search&q=${enc(query)}" +
+                    "&play=${enc(it.optString("id"))}")
         }
         return Partial(hits)
     }
@@ -155,8 +166,10 @@ object UniversalSearch {
             (it.str("title") ?: "").lowercase().contains(needle) ||
                 (it.str("author") ?: "").lowercase().contains(needle)
         }.take(6).mapNotNull {
-            Hit(group, it.str("title") ?: return@mapNotNull null,
-                it.str("author"), WEAVE)
+            val title = it.str("title") ?: return@mapNotNull null
+            Hit(group, title, it.str("author"),
+                "$WEAVE/?mode=longform&tab=$kind" + "s" +
+                    "&book=${enc(it.optString("id"))}&q=${enc(title)}")
         }
         return Partial(hits)
     }
@@ -168,10 +181,12 @@ object UniversalSearch {
         val hits = ArrayList<Hit>()
         json.optJSONArray("movies").objs().take(6).forEach {
             hits.add(Hit("Movies", it.str("title") ?: return@forEach,
-                it.optInt("year").takeIf { y -> y > 0 }?.toString(), REEL))
+                it.optInt("year").takeIf { y -> y > 0 }?.toString(),
+                "$REEL/?movie=${enc(it.optString("id"))}"))
         }
         json.optJSONArray("shows").objs().take(6).forEach {
-            hits.add(Hit("Shows", it.str("title") ?: return@forEach, null, REEL))
+            hits.add(Hit("Shows", it.str("title") ?: return@forEach, null,
+                "$REEL/?show=${enc(it.optString("id"))}"))
         }
         return Partial(hits)
     }
@@ -182,7 +197,8 @@ object UniversalSearch {
         json ?: return Partial()
         val hits = json.optJSONArray("recipes").objs().take(6).mapNotNull {
             Hit("Recipes", it.str("title") ?: return@mapNotNull null,
-                it.str("description"), RECIPES)
+                it.str("description"),
+                "$RECIPES/?recipe=${enc(it.optString("id"))}")
         }
         return Partial(hits)
     }
@@ -197,7 +213,8 @@ object UniversalSearch {
             val where = listOfNotNull(it.str("city"), it.str("state"))
                 .joinToString(", ").ifBlank { null }
             Hit("Photos", name,
-                where ?: it.str("localDateTime")?.take(10), PHOTOS)
+                where ?: it.str("localDateTime")?.take(10),
+                "$PHOTOS/?q=${enc(name)}")
         }
         return Partial(hits)
     }

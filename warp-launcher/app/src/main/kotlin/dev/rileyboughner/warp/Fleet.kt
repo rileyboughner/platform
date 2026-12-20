@@ -552,6 +552,69 @@ object Fleet {
         davPut(col.href.trimEnd('/') + "/$uid.ics", ics, null)
     }
 
+    /** Event calendar names for the add-event picker. */
+    suspend fun calendarNames(): List<String> = withContext(Dispatchers.IO) {
+        collections().filter { !it.isTasks }.map { it.name }
+            .distinct().sortedWith(
+                compareBy({ !it.equals("Personal", true) }, { it }),
+            )
+    }
+
+    private fun icsEscape(text: String): String = text
+        .replace("\\", "\\\\").replace(",", "\\,")
+        .replace(";", "\\;").replace("\n", "\\n")
+
+    /**
+     * Create an event via CalDAV PUT. [start]/[end] null = all-day.
+     * Times are local wall-clock on [date].
+     */
+    suspend fun addEvent(
+        title: String,
+        calendarName: String?,
+        date: LocalDate,
+        start: java.time.LocalTime?,
+        end: java.time.LocalTime?,
+        location: String?,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cols = collections().filter { !it.isTasks }
+        val col = cols.firstOrNull {
+            it.name.equals(calendarName, true)
+        } ?: cols.firstOrNull { it.name.equals("Personal", true) }
+            ?: cols.firstOrNull() ?: return@withContext false
+        val uid = java.util.UUID.randomUUID().toString() + "@warp"
+        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+            .withZone(ZoneOffset.UTC).format(Instant.now())
+        val zone = ZoneId.systemDefault()
+        val utcFmt = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+            .withZone(ZoneOffset.UTC)
+        val dateFmt = DateTimeFormatter.ofPattern("yyyyMMdd")
+        val dtLines = if (start == null) {
+            "DTSTART;VALUE=DATE:${date.format(dateFmt)}\r\n" +
+                "DTEND;VALUE=DATE:${date.plusDays(1).format(dateFmt)}\r\n"
+        } else {
+            val startInstant = date.atTime(start).atZone(zone).toInstant()
+            val endInstant = date.atTime(end ?: start.plusHours(1))
+                .atZone(zone).toInstant()
+                .let {
+                    if (it.isAfter(startInstant)) it
+                    else startInstant.plusSeconds(3600)
+                }
+            "DTSTART:${utcFmt.format(startInstant)}\r\n" +
+                "DTEND:${utcFmt.format(endInstant)}\r\n"
+        }
+        val ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" +
+            "PRODID:-//Warp//EN\r\nBEGIN:VEVENT\r\nUID:$uid\r\n" +
+            "DTSTAMP:$stamp\r\n" + dtLines +
+            "SUMMARY:${icsEscape(title)}\r\n" +
+            (if (!location.isNullOrBlank()) {
+                "LOCATION:${icsEscape(location)}\r\n"
+            } else {
+                ""
+            }) +
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        davPut(col.href.trimEnd('/') + "/$uid.ics", ics, null)
+    }
+
     /** All occurrences of an event inside [from, to], EXDATE-aware. */
     private fun occurrences(
         ics: String, start: Instant, from: Instant, to: Instant,
