@@ -481,6 +481,8 @@ hl.bind(
 	mainMod .. " + Q",
 	hl.dsp.exec_cmd("command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'")
 )
+-- Idle/server mode (desktop only; no-op where enter-server-mode is absent)
+hl.bind(mainMod .. " + ALT + Q", hl.dsp.exec_cmd("test -x ~/.local/bin/enter-server-mode && ~/.local/bin/enter-server-mode"))
 hl.bind(mainMod .. " + W", hl.dsp.exec_cmd("quickshell ipc call wallpaper toggle"))
 hl.bind(mainMod .. " + ALT + W", hl.dsp.exec_cmd("random-wallpaper"))
 hl.bind(mainMod .. " + ALT + T", hl.dsp.exec_cmd("quickshell ipc call theme toggle"))
