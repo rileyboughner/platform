@@ -31,7 +31,7 @@ WEAVE_URL = os.environ.get("GOALS_WEAVE_URL", "http://127.0.0.1:4545").rstrip("/
 PLATFORM_SETTINGS_FILE = os.environ.get(
     "GOALS_PLATFORM_SETTINGS", "/app/platform-settings/settings.json")
 PLATFORM_SETTINGS_DEFAULTS = {
-    "accent": "#1ed760", "glass": 0.06, "radius": 16,
+    "accent": "#e6e6e6", "glass": 0.13, "radius": 4,
     "night_mode": True, "auto_return_mins": 3,
 }
 PRIMARY_USER = "rileyboughner"  # only this account uses state.json
@@ -86,15 +86,29 @@ def platform_settings():
     return out
 
 
+
+def _on_accent(accent):
+    r, g, b = (int(accent[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    lin = lambda c: c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    return "#000" if lum > 0.179 else "#fff"
+
 def platform_settings_payload():
     st = platform_settings()
     return {"app": "platform", "settings": st, "tokens": {
         "--accent": st["accent"],
         "--accent-dim": f"color-mix(in srgb, {st['accent']} 16%, transparent)",
+        "--on-accent": _on_accent(st["accent"]),
+        "--accent-ink": _on_accent(st["accent"]),
         "--glass": f"rgba(255,255,255,{st['glass']})",
-        "--glass-border": f"rgba(255,255,255,{round(st['glass'] + 0.02, 3)})",
+        "--glass-hover": f"rgba(255,255,255,{round(st['glass'] + 0.04, 3)})",
+        "--glass-strong": f"rgba(255,255,255,{round(st['glass'] + 0.04, 3)})",
+        "--border": "rgba(255,255,255,.08)",
+        "--glass-border": "rgba(255,255,255,.08)",
         "--radius-card": f"{st['radius']}px",
-        "--radius-btn": f"{max(0, st['radius'] - 4)}px",
+        "--radius-btn": f"{st['radius']}px",
+        "--radius": f"{st['radius']}px",
+        "--radius-sm": f"{st['radius']}px",
         "--radius-pill": "999px",
     }}
 
@@ -312,24 +326,24 @@ PAGE = r"""<!DOCTYPE html>
 <link rel="icon" href="/favicon.ico" type="image/svg+xml">
 <title>Goals</title>
 <style>
-:root{color-scheme:dark;--bg:#121212;--surface:#18181a;--glass:rgba(255,255,255,.06);--glass-hover:rgba(255,255,255,.1);--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.18);--text:#fff;--muted:#a7a7a7;--accent:#1ed760;--accent-dim:rgba(30,215,96,.16);--accent-ink:#000;--warn:#ffb454;--radius-card:16px;--radius-btn:12px;--radius-pill:999px}
+:root{color-scheme:dark;--bg:#121212;--surface:#18181a;--glass:rgba(255,255,255,.13);--glass-hover:rgba(255,255,255,.17);--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.16);--text:#fff;--muted:#a7a7a7;--accent:#e6e6e6;--accent-dim:color-mix(in srgb,#e6e6e6 16%,transparent);--on-accent:#000;--accent-ink:#000;--warn:#ffb454;--radius-card:4px;--radius-btn:4px;--radius-pill:999px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,sans-serif;font-size:16px;line-height:1.45}
-header.topbar{position:fixed;top:0;left:0;right:0;z-index:30;height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 1.5rem 0;background:linear-gradient(var(--glass),var(--glass)),rgba(24,24,26,.85);backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:1.5rem}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,sans-serif;font-size:15px;line-height:1.45}
+header.topbar{position:fixed;top:0;left:0;right:0;z-index:30;height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 1.5rem 0;background:rgba(24,24,26,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:1.5rem}
 .brand{color:var(--text);text-decoration:none;font-size:1.15rem;font-weight:600;flex:none}
 .topbar nav{display:flex;align-items:center;gap:1.25rem}
-.topbar nav a{position:relative;color:var(--muted);text-decoration:none;font-size:.95rem;font-weight:500;padding:.375rem .25rem;border-radius:8px}
+.topbar nav a{position:relative;color:var(--muted);text-decoration:none;font-size:.95rem;font-weight:500;padding:.375rem .25rem;border-radius:var(--radius-btn)}
 .topbar nav a:hover{color:var(--text);background:var(--glass-hover)}
 .topbar nav a::after{content:"";position:absolute;left:.25rem;right:.25rem;bottom:-.375rem;height:2px;border-radius:var(--radius-pill);background:transparent}
 .topbar nav a:hover::after{background:var(--border-strong)}
 .topbar nav a.on{color:var(--text)}
 .topbar nav a.on::after{background:var(--accent)}
 .profile{margin-left:auto;position:relative;flex:none}
-.profile>button{width:40px;height:40px;border-radius:10px;background:var(--glass);border:2px solid var(--border-strong);color:var(--text);font-size:15px;font-weight:700;cursor:pointer;padding:0;min-height:0}
+.profile>button{width:40px;height:40px;border-radius:var(--radius-btn);background:var(--glass);border:2px solid var(--border-strong);color:var(--text);font-size:15px;font-weight:700;cursor:pointer;padding:0;min-height:0}
 .profile>button:hover{background:var(--glass-hover)}
 .pmenu{position:absolute;right:0;top:calc(100% + 8px);min-width:180px;background:linear-gradient(var(--glass),var(--glass)),var(--surface);backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--border);border-radius:var(--radius-card);padding:8px;box-shadow:0 16px 40px rgba(0,0,0,.5)}
 .pmenu .who{padding:8px 10px;color:var(--muted);font-size:13px;border-bottom:1px solid var(--border);margin-bottom:6px}
-.pmenu button{width:100%;text-align:left;background:none;border:0;color:var(--text);padding:10px;border-radius:8px;font-size:14px;cursor:pointer;min-height:44px}
+.pmenu button{width:100%;text-align:left;background:none;border:0;color:var(--text);padding:10px;border-radius:var(--radius-btn);font-size:14px;cursor:pointer;min-height:44px}
 .pmenu button:hover{background:var(--glass-hover)}
 main{max-width:760px;margin:0 auto;padding:calc(56px + env(safe-area-inset-top) + 24px) 16px 24px}
 section{margin-bottom:28px;scroll-margin-top:calc(56px + env(safe-area-inset-top) + 16px)}
@@ -383,7 +397,7 @@ button:active{transform:scale(.98)}
 .auth .card{width:100%;max-width:340px;padding:1.75rem 1.5rem;margin:0;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.45)}
 .auth h1{font-size:1.75rem;font-weight:700;letter-spacing:-.02em;margin:0}
 .auth p{color:var(--muted);font-size:.8rem;margin:12px 0 0}
-.auth input{width:100%;margin-bottom:10px;flex:none;font-size:16px;padding:.65rem .8rem}
+.auth input{width:100%;margin-bottom:10px;flex:none;font-size:16px;min-height:44px;padding:.65rem .8rem}
 .auth button{width:100%;font-size:15px;padding:.65rem .8rem}
 .auth button:hover{filter:brightness(1.08)}
 .err{color:#ff5c5c;font-size:.85rem;min-height:20px}
@@ -398,16 +412,21 @@ body{overscroll-behavior-y:contain}
 main{touch-action:pan-y}
 .bottomnav{display:none}
 @media(max-width:640px){
-  header.topbar{padding-left:1rem;padding-right:1rem;gap:1rem}
+  header.topbar{padding-left:12px;padding-right:12px;gap:1rem}
   .topbar nav{display:none}
   main{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
-  .bottomnav{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;left:0;right:0;bottom:0;z-index:30;background:linear-gradient(var(--glass),var(--glass)),rgba(24,24,26,.9);backdrop-filter:blur(16px) saturate(140%);border-top:1px solid var(--border);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
-  .bottomnav a{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:52px;justify-content:center;color:var(--muted);text-decoration:none;font-size:.66rem;font-weight:600;border-radius:var(--radius-btn);padding:4px 2px}
+  .bottomnav{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;left:0;right:0;bottom:0;z-index:30;height:calc(62px + env(safe-area-inset-bottom));background:rgba(24,24,26,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-top:1px solid var(--border);padding:4px 8px calc(4px + env(safe-area-inset-bottom))}
+  .bottomnav a{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:54px;justify-content:center;color:var(--muted);text-decoration:none;font-size:.66rem;font-weight:600;border-radius:var(--radius-btn);padding:4px 2px}
   .bottomnav a svg{width:22px;height:22px}
   .bottomnav a.on{color:var(--accent);background:var(--accent-dim)}
   .bottomnav a:active{transform:scale(.96)}
 }
+/* Warp shell: wordmark/who are duplicate chrome there; keep actions,
+   leave room for Warp's overlay Close button at top right. */
+html.warp .brand,html.warp .pmenu .who,html.warp .auth h1{display:none}
+html.warp header.topbar{padding-right:60px}
 </style>
+<script>if(/ Warp\//.test(navigator.userAgent)||new URLSearchParams(location.search).has("warp"))document.documentElement.classList.add("warp")</script>
 </head>
 <body>
 <div id="root"></div>
@@ -420,7 +439,6 @@ async function pollPlatformSettings(){
     const d=await r.json(),st=d.settings||{},t=d.tokens||{};
     const root=document.documentElement.style;
     for(const k in t)root.setProperty(k,t[k]);
-    if(t['--glass-border'])root.setProperty('--border',t['--glass-border']);
     if(st.accent&&st.accent!==_psetAccent){
       _psetAccent=st.accent;const v='?v='+st.accent.slice(1);
       const f=document.querySelector('link[rel="icon"]');if(f)f.href='/favicon.ico'+v;
