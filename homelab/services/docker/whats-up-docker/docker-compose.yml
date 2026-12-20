@@ -1,6 +1,6 @@
 services:
   wud:
-    image: ghcr.io/getwud/wud:9.10.1 # pinned 2026-12-17 (was latest)
+    image: ghcr.io/getwud/wud:9.11.0 # pinned 2026-12-17 (was latest)
     container_name: wud
     mem_limit: 512m
     env_file:

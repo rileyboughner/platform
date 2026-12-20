@@ -1,6 +1,6 @@
 services:
   homeassistant:
-    image: ghcr.io/home-assistant/home-assistant:2026.12.2 # pinned 2026-12-17 (was stable)
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3 # pinned 2026-12-17 (was stable)
     container_name: homeassistant
     mem_limit: 2g
     healthcheck:

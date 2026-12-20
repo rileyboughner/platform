@@ -1,6 +1,6 @@
 services:
   gitea:
-    image: gitea/gitea:28.4.0 # pinned 2026-12-17 (was latest)
+    image: gitea/gitea:28.5.0 # pinned 2026-12-17 (was latest)
     container_name: gitea
     mem_limit: 1g
     healthcheck:
