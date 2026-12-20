@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.util.Log
 import android.util.Base64
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -62,6 +63,15 @@ val FLEET_APPS = listOf(
 )
 
 object Fleet {
+    /** Last DAV failure, surfaced in unreachable UI + logcat tag Warp. */
+    @Volatile var lastError: String? = null
+
+    fun noteError(where: String, detail: String, e: Exception? = null) {
+        val msg = "$where: $detail"
+        lastError = msg
+        if (e != null) Log.e("Warp", msg, e) else Log.e("Warp", msg)
+    }
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
@@ -103,6 +113,7 @@ object Fleet {
                 theme
             }
         } catch (e: Exception) {
+            Log.e("Warp", "theme fetch failed", e)
             cached
         }
     }
@@ -159,7 +170,10 @@ object Fleet {
 
     private fun dav(method: String, url: String, body: String): String? {
         val password = BuildConfig.LOOM_APP_PASSWORD
-        if (password.isEmpty()) return null
+        if (password.isEmpty()) {
+            noteError("DAV $method", "no Loom app password baked into APK")
+            return null
+        }
         val creds = Base64.encodeToString(
             "$USER:$password".toByteArray(), Base64.NO_WRAP,
         )
@@ -171,9 +185,22 @@ object Fleet {
             .build()
         return try {
             http.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
+                if (resp.isSuccessful) {
+                    lastError = null
+                    resp.body?.string()
+                } else {
+                    noteError(
+                        "DAV $method",
+                        "HTTP ${resp.code} ${resp.message} $url",
+                    )
+                    null
+                }
             }
         } catch (e: Exception) {
+            noteError(
+                "DAV $method",
+                "${e.javaClass.simpleName}: ${e.message} $url", e,
+            )
             null
         }
     }
@@ -187,7 +214,9 @@ object Fleet {
 <D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
   <D:prop><D:displayname/><D:resourcetype/><C:supported-calendar-component-set/></D:prop>
 </D:propfind>"""
-        val xml = dav("PROPFIND", "$LOOM/dav/calendars/$USER/", body) ?: return emptyList()
+        val xml = dav("PROPFIND", "$LOOM/dav/calendars/$USER/", body)
+            ?: return emptyList()
+        Log.i("Warp", "DAV PROPFIND ok, ${xml.length} bytes")
         val out = ArrayList<Collection>()
         // Split per response; classify by component set.
         for (chunk in xml.split("<D:response>").drop(1)) {
@@ -238,7 +267,10 @@ object Fleet {
 
     private fun davPut(url: String, ics: String, etag: String?): Boolean {
         val password = BuildConfig.LOOM_APP_PASSWORD
-        if (password.isEmpty()) return false
+        if (password.isEmpty()) {
+            noteError("DAV PUT", "no Loom app password baked into APK")
+            return false
+        }
         val creds = Base64.encodeToString(
             "$USER:$password".toByteArray(), Base64.NO_WRAP,
         )
@@ -248,8 +280,17 @@ object Fleet {
             .header("Authorization", "Basic $creds")
         if (!etag.isNullOrBlank()) builder.header("If-Match", etag)
         return try {
-            http.newCall(builder.build()).execute().use { it.isSuccessful }
+            http.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    noteError("DAV PUT", "HTTP ${resp.code} ${resp.message}")
+                }
+                resp.isSuccessful
+            }
         } catch (e: Exception) {
+            noteError(
+                "DAV PUT",
+                "${e.javaClass.simpleName}: ${e.message}", e,
+            )
             false
         }
     }

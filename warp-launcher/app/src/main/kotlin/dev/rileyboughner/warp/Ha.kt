@@ -1,5 +1,6 @@
 package dev.rileyboughner.warp
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,6 +21,14 @@ data class HaEntity(
 )
 
 object Ha {
+    @Volatile var lastError: String? = null
+
+    private fun noteError(detail: String, e: Exception? = null) {
+        lastError = detail
+        if (e != null) Log.e("Warp", "HA: $detail", e)
+        else Log.e("Warp", "HA: $detail")
+    }
+
     private const val BASE = "https://home.rileyboughner.dev"
     private val http = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -31,10 +40,17 @@ object Ha {
             .header("Authorization", "Bearer ${BuildConfig.HA_TOKEN}")
 
     suspend fun states(): Map<String, HaEntity> = withContext(Dispatchers.IO) {
-        if (BuildConfig.HA_TOKEN.isEmpty()) return@withContext emptyMap()
+        if (BuildConfig.HA_TOKEN.isEmpty()) {
+            noteError("no HA token baked into APK")
+            return@withContext emptyMap()
+        }
         try {
             http.newCall(req("$BASE/api/states").build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyMap()
+                if (!resp.isSuccessful) {
+                    noteError("HTTP ${resp.code} ${resp.message} /api/states")
+                    return@withContext emptyMap()
+                }
+                lastError = null
                 val arr = JSONArray(resp.body?.string() ?: "[]")
                 val out = HashMap<String, HaEntity>()
                 for (i in 0 until arr.length()) {
@@ -48,9 +64,11 @@ object Ha {
                         attrs = attrs,
                     )
                 }
+                Log.i("Warp", "HA states ok, ${out.size} entities")
                 out
             }
         } catch (e: Exception) {
+            noteError("${e.javaClass.simpleName}: ${e.message}", e)
             emptyMap()
         }
     }
@@ -66,11 +84,20 @@ object Ha {
             http.newCall(
                 req("$BASE/api/services/$domain/$service").post(body).build(),
             ).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
+                if (!resp.isSuccessful) {
+                    noteError(
+                        "service $domain/$service HTTP ${resp.code}",
+                    )
+                    return@withContext null
+                }
             }
             kotlinx.coroutines.delay(600)
             states()[verifyId]
         } catch (e: Exception) {
+            noteError(
+                "service $domain/$service " +
+                    "${e.javaClass.simpleName}: ${e.message}", e,
+            )
             null
         }
     }

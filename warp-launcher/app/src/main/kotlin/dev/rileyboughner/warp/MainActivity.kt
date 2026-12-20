@@ -1401,7 +1401,12 @@ fun HaScreen(
                         "Living room: " + if (it == "on") "occupied" else "empty"
                     },
                 ).joinToString(" · ").ifBlank {
-                    if (loaded) "Home Assistant unreachable" else "Loading…"
+                    if (loaded) {
+                        "Home Assistant unreachable" +
+                            (Ha.lastError?.let { " — $it" } ?: "")
+                    } else {
+                        "Loading…"
+                    }
                 },
                 color = MUTED, fontSize = 14.sp,
             )

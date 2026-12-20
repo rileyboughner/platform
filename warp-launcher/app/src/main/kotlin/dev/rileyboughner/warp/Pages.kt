@@ -328,7 +328,8 @@ fun CalendarScreen(theme: FleetTheme, glass: Color, radius: Dp) {
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                "Calendar unreachable — pull down to retry",
+                                "Calendar unreachable — pull down to retry" +
+                                    (Fleet.lastError?.let { "\n$it" } ?: ""),
                                 color = PAGE_MUTED, fontSize = 15.sp,
                             )
                         }
@@ -672,7 +673,10 @@ fun TodoScreen(theme: FleetTheme, glass: Color, radius: Dp) {
             Box(Modifier.fillMaxSize()) {
                 when {
                     tasks == null && failed ->
-                        PageMessage("Tasks unreachable — pull down to retry")
+                        PageMessage(
+                            "Tasks unreachable — pull down to retry" +
+                                (Fleet.lastError?.let { "\n$it" } ?: ""),
+                        )
                     tasks == null -> PageMessage("Loading…")
                     tasks!!.isEmpty() -> PageMessage("All clear")
                     else -> LazyColumn(
