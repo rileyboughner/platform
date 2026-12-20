@@ -457,21 +457,17 @@ hl.bind(mainMod .. " + G", hl.dsp.exec_cmd("pypr toggle claude"))
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd("pypr toggle mail"))
 hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("pypr toggle outlook"))
 
-hl.bind(mainMod .. " + N", hl.dsp.exec_cmd("quickshell ipc call todoist toggle"))
-hl.bind(mainMod .. " + ALT + N", hl.dsp.exec_cmd("quickshell ipc call todoist-fullscreen toggle"))
-hl.bind(mainMod .. " + C", hl.dsp.exec_cmd("quickshell ipc call calendar toggle"))
-hl.bind(mainMod .. " + ALT + C", hl.dsp.exec_cmd("quickshell ipc call calendar-fullscreen toggle"))
+hl.bind(mainMod .. " + C", hl.dsp.exec_cmd("pypr toggle calendar"))
+hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("pypr toggle todos"))
 hl.bind(mainMod .. " + P", hl.dsp.exec_cmd("pypr toggle messages"))
 -- New quickshell SMS panel, kept on its own bind alongside the kdeconnect-sms
 -- scratchpad above so both can be compared before SUPER+P is ever repointed.
 hl.bind(mainMod .. " + ALT + P", hl.dsp.exec_cmd("quickshell ipc call sms toggle"))
 hl.bind(mainMod .. " + D", hl.dsp.exec_cmd("pypr toggle dashboard"))
-hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("pypr toggle muse"))
+hl.bind(mainMod .. " + B", hl.dsp.exec_cmd("pypr toggle muse"))
 hl.bind(mainMod .. " + U", hl.dsp.exec_cmd("pypr toggle weave"))
 hl.bind(mainMod .. " + H", hl.dsp.exec_cmd("quickshell ipc call sidepanel toggle"))
 hl.bind(mainMod .. " + ALT + S", hl.dsp.exec_cmd("quickshell ipc call settingspanel toggle"))
-
-hl.bind(mainMod .. " + B", hl.dsp.exec_cmd("quickshell ipc call bar toggle"))
 
 -- Example binds, see https://wiki.hypr.land/Configuring/Basics/Binds/ for more
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal))
