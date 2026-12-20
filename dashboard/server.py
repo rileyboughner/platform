@@ -813,9 +813,9 @@ def _storage_ready():
 # Universal fleet settings (accent/glass/radius/night mode/auto-return),
 # shared file with the S22 Dashboard; edited from the Platform sheet.
 SETTINGS_DEFAULTS = {
-    "accent": "#1ed760",
-    "glass": 0.06,
-    "radius": 16,
+    "accent": "#e6e6e6",
+    "glass": 0.13,
+    "radius": 4,
     "night_mode": True,
     "auto_return_mins": 3,
 }
@@ -871,14 +871,27 @@ def save_settings(raw):
 
 
 def settings_payload():
+    # Canonical fleet tokens (Dec 20 2026): glass-hover = glass+.04,
+    # border fixed white .08, radius-card = radius-btn = radius,
+    # on-accent by accent luminance. Defaults mirror current settings.
     st = get_settings()
+    _n = int(st["accent"][1:], 16)
+    _lum = (0.2126 * (_n >> 16) + 0.7152 * ((_n >> 8) & 255)
+            + 0.0722 * (_n & 255)) / 255
+    on_accent = "#111" if _lum > 0.55 else "#fff"
     return {"app": "platform", "settings": st, "tokens": {
+        "--bg": "#121212", "--surface": "#18181a", "--muted": "#a7a7a7",
         "--accent": st["accent"],
+        "--accent-hover": st["accent"],
         "--accent-dim": f"color-mix(in srgb, {st['accent']} 16%, transparent)",
+        "--on-accent": on_accent,
         "--glass": f"rgba(255,255,255,{st['glass']})",
-        "--glass-border": f"rgba(255,255,255,{round(st['glass'] + 0.02, 3)})",
+        "--glass-hover": f"rgba(255,255,255,{round(min(1.0, st['glass'] + 0.04), 3)})",
+        "--glass-strong": f"rgba(255,255,255,{round(min(1.0, st['glass'] + 0.04), 3)})",
+        "--border": "rgba(255,255,255,.08)",
+        "--glass-border": "rgba(255,255,255,.08)",
         "--radius-card": f"{st['radius']}px",
-        "--radius-btn": f"{max(0, st['radius'] - 4)}px",
+        "--radius-btn": f"{st['radius']}px",
         "--radius-pill": "999px",
     }}
 

@@ -420,12 +420,12 @@ body {
 /* Platform settings (shared design tokens; accent/glass/radius are
    set live from /api/settings, same values the S22 Dashboard uses). */
 :root {
-  --accent: #1ed760;
-  --accent-dim: rgba(30, 215, 96, 0.16);
-  --glass: rgba(255, 255, 255, 0.06);
+  --accent: #e6e6e6;
+  --accent-dim: rgba(230, 230, 230, 0.16);
+  --glass: rgba(255, 255, 255, 0.13);
   --glass-border: rgba(255, 255, 255, 0.08);
-  --radius-card: 16px;
-  --radius-btn: 12px;
+  --radius-card: 4px;
+  --radius-btn: 4px;
   --radius-pill: 999px;
 }
 
@@ -559,3 +559,194 @@ body {
 /* Mobile gestures: custom pull-to-refresh; card swipe targets. */
 body { overscroll-behavior-y: contain; }
 .card { scroll-margin-top: 12px; }
+
+/* Canonical fleet shell + tokens, Dec 20 2026 (see Loom/Mail):
+   bg #121212, surface #18181a, glass=white*glass, glass-hover=glass+.04,
+   border white .08, muted #a7a7a7, radius-card=radius-btn=radius,
+   pill only chips/search/toggles, topbar 56+safe surface88%+blur16
+   pad 24/12 wordmark 1.15rem/600, body 15px. Defaults mirror the
+   current Platform settings (accent #e6e6e6, glass .13, radius 4). */
+:root {
+  --bg: #121212;
+  --surface: #18181a;
+  --glass: rgba(255,255,255,.13);
+  --glass-hover: rgba(255,255,255,.17);
+  --glass-strong: rgba(255,255,255,.17);
+  --border: rgba(255,255,255,.08);
+  --glass-border: rgba(255,255,255,.08);
+  --text: #fff;
+  --muted: #a7a7a7;
+  --accent: #e6e6e6;
+  --accent-hover: #e6e6e6;
+  --accent-dim: rgba(230,230,230,.16);
+  --on-accent: #111;
+  --radius-card: 4px;
+  --radius-btn: 4px;
+  --radius-pill: 999px;
+  --color-base: #121212;
+  --color-surface: #18181a;
+  --color-overlay: rgba(255,255,255,.13);
+  --color-muted: #a7a7a7;
+  --color-subtle: #a7a7a7;
+  --color-text: #fff;
+  --color-highlight-low: #18181a;
+  --color-highlight-med: rgba(255,255,255,.13);
+  --color-highlight-high: rgba(255,255,255,.17);
+  --color-semantic-background: #121212;
+  --color-semantic-surface: #18181a;
+  --color-semantic-overlay: rgba(255,255,255,.13);
+  --color-semantic-text: #fff;
+  --color-semantic-text-muted: #a7a7a7;
+  --color-semantic-text-subtle: #a7a7a7;
+  --color-semantic-accent: #e6e6e6;
+  --color-semantic-border: rgba(255,255,255,.08);
+}
+html, body { overflow-x: hidden; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+  padding: calc(56px + env(safe-area-inset-top) + 16px) 24px
+           calc(24px + env(safe-area-inset-bottom));
+}
+.page-header {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+  height: calc(56px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 24px 0;
+  display: flex; align-items: center; gap: 12px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border);
+  margin: 0;
+}
+.page-header h1 {
+  font-size: 1.15rem; font-weight: 600; letter-spacing: -.01em;
+  margin: 0; white-space: nowrap;
+}
+.header-right {
+  margin-left: auto; display: flex; align-items: center; gap: 8px;
+  min-width: 0;
+}
+.header-right .muted {
+  font-size: 13px; color: var(--muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.gear-btn {
+  width: 40px; height: 40px; flex: none;
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--border);
+  background: var(--glass); color: var(--text);
+}
+.gear-btn:hover { background: var(--glass-hover); color: var(--text); border-color: var(--border); }
+.logout-btn {
+  flex: none; white-space: nowrap; min-height: 40px;
+  background: var(--glass); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-btn);
+  font-size: 14px; font-weight: 500; padding: 8px 12px;
+}
+.logout-btn:hover { background: var(--glass-hover); }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 16px;
+}
+.grid > * { min-width: 0; }
+.card {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 16px; min-width: 0;
+}
+.card h2 { font-size: 1.1rem; font-weight: 600; color: var(--text); margin: 0 0 12px; }
+.server-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+}
+.stat-tile {
+  background: var(--glass); border: 1px solid var(--border);
+  border-radius: var(--radius-card); padding: 12px; min-width: 0;
+}
+.stat-tile .stat-label { color: var(--muted); font-size: 12px; }
+.stat-tile .stat-value { font-size: 20px; font-weight: 700; color: var(--text); }
+.metric-tile { position: static; overflow: visible; padding: 12px; }
+.metric-value {
+  font-size: 20px; font-weight: 700; line-height: 1.2; color: var(--text);
+  margin: 2px 0 10px; overflow-wrap: anywhere;
+}
+.metric-bar {
+  height: 6px; border-radius: var(--radius-pill);
+  background: var(--glass-hover); overflow: hidden;
+}
+.metric-fill {
+  position: static; height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+.services-filter {
+  width: 100%; max-width: 320px;
+  background: var(--glass); border: 1px solid var(--border);
+  border-radius: var(--radius-btn); color: var(--text);
+  font-size: 15px; padding: 8px 12px;
+}
+.services-filter:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.source-toggle {
+  background: var(--glass); color: var(--muted);
+  border: 1px solid var(--border); border-radius: var(--radius-btn);
+  font-size: 14px; font-weight: 500; padding: 8px 12px; min-height: 40px;
+}
+.source-toggle:hover { background: var(--glass-hover); color: var(--text); }
+.source-toggle.active {
+  background: var(--accent); color: var(--on-accent);
+  border-color: transparent; font-weight: 600;
+}
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.container-table { width: 100%; min-width: 640px; font-size: 14px; }
+.container-table th {
+  color: var(--muted); border-bottom: 1px solid var(--border);
+  padding: 6px 8px; white-space: nowrap;
+}
+.container-table td {
+  border-bottom: 1px solid var(--border); padding: 6px 8px;
+  color: var(--text);
+}
+.badge {
+  background: var(--glass); border: 1px solid var(--border);
+  color: var(--muted); border-radius: var(--radius-pill);
+}
+.kv-row, .group-header { border-bottom: 1px solid var(--border); }
+.action-btn {
+  background: var(--glass); border: 1px solid var(--border);
+  border-radius: var(--radius-btn); color: var(--text);
+  font-size: 13px; padding: 6px 10px;
+}
+.action-btn:hover { background: var(--glass-hover); }
+.sheet {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border); border-radius: var(--radius-card);
+}
+.seg button, .udel, .uform input { border-radius: var(--radius-btn); }
+#s-close, #u-create { border-radius: var(--radius-btn); color: var(--on-accent); }
+.seg button.sel { color: var(--on-accent); }
+@media (max-width: 640px) {
+  body {
+    padding: calc(56px + env(safe-area-inset-top) + 12px) 12px
+             calc(16px + env(safe-area-inset-bottom));
+  }
+  .page-header { padding-left: 12px; padding-right: 12px; }
+  #user-label { display: none; }
+  .services-filter { max-width: none; }
+  .card { padding: 12px; }
+  .sheet { padding: 20px 16px; }
+  .srow { gap: 12px; }
+  .sheet input[type="range"] { width: 140px; }
+}
+/* Warp: launcher is the chrome — hide wordmark/who/logout, keep
+   updated + gear; flat glass like the other Warp pages. */
+html.warp .page-header h1, html.warp #user-label,
+html.warp #logout-btn { display: none !important; }
+html.warp *, html.warp *::before, html.warp *::after {
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+html.warp .page-header {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+}

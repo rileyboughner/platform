@@ -47,29 +47,17 @@ function statusSlug(status) {
   return status.toLowerCase().replace(/\s+/g, "-");
 }
 
-// Main-server metric tile: the percentage fill covers the whole tile
-// (full-bleed, width = percent) and the label + value are inlaid over it.
-// The text renders twice -- a light layer for the unfilled area and a
-// dark layer clipped to the filled area -- so it stays readable on both
-// sides of the fill edge. percent is 0-100 or null (no fill).
+// Main-server metric tile: label and value sit above a thin progress
+// bar (fill never crosses the text, so it stays readable at any %).
 function metricTile(label, percent, value) {
-  const tile = el("div", { class: "stat-tile metric-tile" });
   const pct = percent != null ? Math.max(0, Math.min(100, percent)) : 0;
   const fill = el("div", { class: "metric-fill" });
   fill.style.width = `${pct}%`;
-  tile.appendChild(fill);
-  const content = () =>
-    el("div", { class: "metric-content" }, [
-      el("div", { class: "stat-label", text: label }),
-      el("div", { class: "metric-value", text: value }),
-    ]);
-  tile.appendChild(content());
-  const inlay = content();
-  inlay.classList.add("metric-content-fill");
-  inlay.setAttribute("aria-hidden", "true");
-  inlay.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
-  tile.appendChild(inlay);
-  return tile;
+  return el("div", { class: "stat-tile metric-tile" }, [
+    el("div", { class: "stat-label", text: label }),
+    el("div", { class: "metric-value", text: value }),
+    el("div", { class: "metric-bar" }, [fill]),
+  ]);
 }
 
 function renderSeerr(data) {
@@ -408,7 +396,9 @@ function renderServices(data) {
         ])
       );
     }
-    return table;
+    const wrap = el("div", { class: "table-scroll" });
+    wrap.appendChild(table);
+    return wrap;
   }
 
   function renderTable() {
@@ -480,7 +470,9 @@ async function refresh() {
     renderSeerr(data.seerr || {});
     renderServer(data.server || {});
     renderServices(data);
-    document.getElementById("last-updated").textContent = `updated ${new Date().toLocaleTimeString()}`;
+    const upd = document.getElementById("last-updated");
+    upd.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    upd.title = "Last updated " + new Date().toLocaleTimeString();
   } catch (e) {
     document.getElementById("last-updated").textContent = "update failed";
   }
@@ -502,7 +494,7 @@ setInterval(refresh, REFRESH_MS);
 const escHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[c]));
-let PSET = { accent: "#1ed760", glass: 0.06, radius: 16, night_mode: true, auto_return_mins: 3 };
+let PSET = { accent: "#e6e6e6", glass: 0.13, radius: 4, night_mode: true, auto_return_mins: 3 };
 const ACCENTS = ["#1ed760", "#38bdf8", "#a78bfa", "#fbbf24", "#f472b6", "#60a5fa", "#e6e6e6"];
 
 function applySettings(st) {
@@ -513,9 +505,19 @@ function applySettings(st) {
   r.setProperty("--accent-dim", `color-mix(in srgb, ${PSET.accent} 16%, transparent)`);
   r.setProperty("--color-semantic-accent", PSET.accent);
   r.setProperty("--glass", `rgba(255,255,255,${PSET.glass})`);
-  r.setProperty("--glass-border", `rgba(255,255,255,${(PSET.glass + 0.02).toFixed(3)})`);
+  r.setProperty("--glass-hover", `rgba(255,255,255,${Math.min(1, PSET.glass + 0.04).toFixed(3)})`);
+  r.setProperty("--glass-strong", `rgba(255,255,255,${Math.min(1, PSET.glass + 0.04).toFixed(3)})`);
+  r.setProperty("--border", "rgba(255,255,255,.08)");
+  r.setProperty("--glass-border", "rgba(255,255,255,.08)");
+  r.setProperty("--bg", "#121212");
+  r.setProperty("--surface", "#18181a");
+  r.setProperty("--muted", "#a7a7a7");
+  const _n = parseInt(PSET.accent.slice(1), 16);
+  const _lum = (0.2126 * (_n >> 16) + 0.7152 * ((_n >> 8) & 255) + 0.0722 * (_n & 255)) / 255;
+  r.setProperty("--on-accent", _lum > 0.55 ? "#111" : "#fff");
+  r.setProperty("--accent-hover", PSET.accent);
   r.setProperty("--radius-card", PSET.radius + "px");
-  r.setProperty("--radius-btn", Math.max(0, PSET.radius - 4) + "px");
+  r.setProperty("--radius-btn", PSET.radius + "px");
   paintSettings();
 }
 
