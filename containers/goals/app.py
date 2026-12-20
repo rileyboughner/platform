@@ -379,13 +379,14 @@ button:active{transform:scale(.98)}
 .pcell .l{color:var(--muted);font-size:13px;margin-bottom:8px}
 .pcell .btns{display:flex;gap:8px;justify-content:center}
 .pcell .btns button{width:48px;height:44px;padding:0;font-size:20px}
-.auth{max-width:400px;margin:0 auto;padding:calc(56px + 12vh) 16px 0}
-.auth .card{padding:24px}
-.auth h1{font-size:1.5rem;font-weight:700;margin:0 0 8px}
-.auth p{color:var(--muted);font-size:14px}
-.auth input{width:100%;margin-bottom:10px;flex:none}
-.auth button{width:100%}
-.err{color:#ff7a7a;font-size:14px;min-height:20px}
+.auth{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.5rem;padding:1rem;background:radial-gradient(ellipse 80% 50% at 50% -10%,color-mix(in srgb,var(--accent) 8%,transparent),transparent)}
+.auth .card{width:100%;max-width:340px;padding:1.75rem 1.5rem;margin:0;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.auth h1{font-size:1.75rem;font-weight:700;letter-spacing:-.02em;margin:0}
+.auth p{color:var(--muted);font-size:.8rem;margin:12px 0 0}
+.auth input{width:100%;margin-bottom:10px;flex:none;font-size:16px;padding:.65rem .8rem}
+.auth button{width:100%;font-size:15px;padding:.65rem .8rem}
+.auth button:hover{filter:brightness(1.08)}
+.err{color:#ff5c5c;font-size:.85rem;min-height:20px}
 .form3{display:flex;gap:8px;flex-wrap:wrap}
 .form3 input[type=date]{flex:1.2}
 .form3 input[type=number]{flex:.8}
@@ -567,14 +568,12 @@ document.addEventListener("keydown",e=>{
   }
 });
 function authScreen(){
-  $("#root").innerHTML=`<header class="topbar"><a class="brand" href="#">Goals</a></header>
-  <div class="auth"><div class="card">
-    <h1>Goals</h1>
-    <p>Sign in with your fleet account.</p>
-    <div class="err" id="err"></div>
-    <input type="text" id="un" placeholder="Username" autocomplete="username">
+  $("#root").innerHTML=`<div class="auth"><h1>Goals</h1><div class="card">
+    <input type="text" id="un" placeholder="Username" autocomplete="username" autocapitalize="none" autofocus>
     <input type="password" id="pw" placeholder="Password" autocomplete="current-password">
+    <div class="err" id="err"></div>
     <button id="go">Log in</button>
+    <p>Sign in with your fleet account.</p>
   </div></div>`;
   const go=async()=>{
     try{

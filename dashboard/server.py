@@ -1054,14 +1054,17 @@ def _esc(text):
 
 _PAGE_CSS = """
   :root {
-    --bg: #121212; --surface: rgba(255,255,255,.06);
-    --border: rgba(255,255,255,.08); --text: #fff; --muted: #a7a7a7;
-    --accent: ACCENT; --error: #c07a7a;
+    --bg: #121212; --surface: GLASS;
+    --border: GLASS_BORDER; --text: #fff; --muted: #a7a7a7;
+    --accent: ACCENT; --error: #ff5c5c;
+    --radius-card: RADIUS_CARD; --radius-btn: RADIUS_BTN;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
   .topbar {
     height: 56px; display: flex; align-items: center; gap: 16px;
@@ -1086,36 +1089,48 @@ _PAGE_CSS = """
   .app-card {
     display: block; text-decoration: none; color: var(--text);
     background: var(--surface); border: 1px solid var(--border);
-    border-radius: 16px; padding: 20px; backdrop-filter: blur(12px);
+    border-radius: var(--radius-card); padding: 20px;
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
   }
   .app-card:hover, .app-card:focus { border-color: var(--accent); }
   .app-card .name { font-size: 19px; font-weight: 650; margin-bottom: 6px; }
   .app-card .desc { color: var(--muted); font-size: 14px; line-height: 1.45; }
   .empty { color: var(--muted); font-size: 15px; }
   .login-wrap {
-    min-height: 100vh; display: flex; align-items: center;
-    justify-content: center; padding: 20px;
+    min-height: 100vh; min-height: 100dvh; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    gap: 1.5rem; padding: 1rem;
+    background: radial-gradient(ellipse 80% 50% at 50% -10%,
+      color-mix(in srgb, var(--accent) 8%, transparent), transparent);
+  }
+  .login-wordmark {
+    margin: 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -.02em;
   }
   form.login {
     background: var(--surface); border: 1px solid var(--border);
-    border-radius: 16px; padding: 32px; width: 100%; max-width: 340px;
-    display: flex; flex-direction: column; gap: 12px;
-    backdrop-filter: blur(12px);
+    border-radius: var(--radius-card); padding: 1.75rem 1.5rem;
+    width: 100%; max-width: 340px; text-align: center;
+    display: flex; flex-direction: column; gap: .75rem;
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
   }
-  form.login h1 { margin: 0 0 4px; font-size: 22px; }
-  form.login .sub { margin: 0 0 8px; }
+  form.login .sub { margin: 0; font-size: .8rem; }
   form.login input {
-    background: rgba(255,255,255,.04); border: 1px solid var(--border);
-    border-radius: 12px; color: var(--text); font-size: 16px;
-    padding: 12px 14px; min-height: 48px; width: 100%;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-btn); color: var(--text); font: inherit;
+    font-size: 16px; padding: .65rem .8rem; min-height: 44px; width: 100%;
+    outline: none;
   }
-  form.login input:focus { outline: 1px solid var(--accent); }
+  form.login input:focus { border-color: var(--accent); }
   form.login button {
-    background: var(--accent); color: #000; border: none;
-    border-radius: 12px; font-size: 16px; font-weight: 650;
-    padding: 12px 14px; cursor: pointer; min-height: 48px;
+    background: var(--accent); color: #000; border: 1px solid var(--accent);
+    border-radius: var(--radius-btn); font: inherit; font-size: 15px;
+    font-weight: 600; padding: .65rem .8rem; cursor: pointer; min-height: 44px;
   }
-  .error { color: var(--error); font-size: 14px; margin: 0; }
+  form.login button:hover { filter: brightness(1.08); }
+  .error { color: var(--error); font-size: .85rem; margin: 0; }
   @media (max-width: 560px) {
     main { padding: 20px 14px 40px; }
     .apps { grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -1126,12 +1141,22 @@ _PAGE_CSS = """
 
 
 def _page(title, body):
-    css = _PAGE_CSS.replace("ACCENT", get_settings()["accent"])
+    # Server-render the current Platform settings tokens (accent, glass,
+    # radius) so this sign-in/launcher matches the fleet apps that poll
+    # /api/platform-settings; values are validated by _clean_settings.
+    tokens = settings_payload()["tokens"]
+    css = (_PAGE_CSS
+           .replace("GLASS_BORDER", tokens["--glass-border"])
+           .replace("GLASS", tokens["--glass"])
+           .replace("RADIUS_CARD", tokens["--radius-card"])
+           .replace("RADIUS_BTN", tokens["--radius-btn"])
+           .replace("ACCENT", tokens["--accent"]))
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121212">
 <title>{_esc(title)}</title>
 <style>{css}</style>
 </head>
@@ -1145,15 +1170,15 @@ def _render_login(error=None):
     error_html = f'<p class="error">{_esc(error)}</p>' if error else ""
     return _page("Platform login", f"""
   <div class="login-wrap">
+  <h1 class="login-wordmark">Platform</h1>
   <form class="login" method="POST" action="/login">
-    <h1>Platform</h1>
-    <p class="sub">Sign in with your fleet account.</p>
-    {error_html}
     <input type="text" name="username" placeholder="Username"
-           autocomplete="username" autocapitalize="none" autofocus>
+           autocomplete="username" autocapitalize="none" autofocus required>
     <input type="password" name="password" placeholder="Password"
-           autocomplete="current-password">
+           autocomplete="current-password" required>
+    {error_html}
     <button type="submit">Log in</button>
+    <p class="sub">Sign in with your fleet account.</p>
   </form>
   </div>""")
 
