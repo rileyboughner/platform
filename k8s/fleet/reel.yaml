@@ -84,7 +84,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: reel-web
-          image: docker.io/library/reel-web:20261220-warpseamless
+          image: docker.io/library/reel-web:20261220-deeplink
           imagePullPolicy: Never
           ports: [{containerPort: 5174}]
           resources:

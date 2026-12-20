@@ -78,7 +78,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: weave-web
-          image: docker.io/library/weave-web:20261220-warpseamless
+          image: docker.io/library/weave-web:20261220-deeplink
           imagePullPolicy: Never
           ports: [{containerPort: 5173}]
           resources:
