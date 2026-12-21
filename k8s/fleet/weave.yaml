@@ -15,7 +15,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: weave-server
-          image: docker.io/library/weave-server:20261218-forge
+          image: docker.io/library/weave-server:20261220-echodot
           imagePullPolicy: Never
           envFrom:
             - secretRef: {name: weave-env}
@@ -25,6 +25,12 @@ spec:
             - {name: WEAVE_LIBRARY_PATH, value: /music}
             - {name: NTFY_BASE_URL, value: "http://127.0.0.1:8083"}
             - {name: NTFY_TOPIC, value: server-alerts}
+            # Echo Dot playback (dot.rs): HA_TOKEN comes from weave-env
+            # secret above; these two are plain config. HA is host-local
+            # (hostNetwork), the stream URL must be public for the Dot.
+            - {name: HA_BASE_URL, value: "http://127.0.0.1:8123"}
+            - {name: WEAVE_PUBLIC_URL, value: "https://weave.rileyboughner.dev"}
+            - {name: DOT_ENTITY_ID, value: "media_player.echo_dot_speaker"}
           ports: [{containerPort: 4545}]
           resources:
             requests: {cpu: 50m, memory: 64Mi}
@@ -78,7 +84,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: weave-web
-          image: docker.io/library/weave-web:20261220-mediasession
+          image: docker.io/library/weave-web:20261220-echodot
           imagePullPolicy: Never
           ports: [{containerPort: 5173}]
           resources:
