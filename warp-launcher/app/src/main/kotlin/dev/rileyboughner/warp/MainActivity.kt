@@ -23,14 +23,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,8 +61,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -76,12 +79,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -156,9 +163,23 @@ fun readNowPlaying(ctx: Context): NowPlaying? {
         val manager = ctx.getSystemService(MediaSessionManager::class.java)
         val component = ComponentName(ctx, NowPlayingListener::class.java)
         val sessions = manager.getActiveSessions(component)
-        // Prefer a playing session with rich metadata (real title,
-        // artist, artwork, duration) over a bare mirror like KDE
-        // Connect's MPRIS proxy, whose title is just the app name.
+        // A real app session always beats the KDE Connect mirror,
+        // playing or paused: the mirror's title is just the app name
+        // ("Reel") and its position/duration are unreliable, so it
+        // only shows when no real session exists. (0.6.0 scored
+        // playing +100, so a playing mirror flipped the card away
+        // from the rich paused Reel session -- "Family Guy only
+        // shows when paused, playing just says Reel.")
+        fun hasTitle(c: MediaController): Boolean {
+            val m = c.metadata ?: return false
+            val t = m.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?: m.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            return !t.isNullOrBlank()
+        }
+        val real = sessions.filter {
+            it.packageName != "org.kde.kdeconnect_tp" && hasTitle(it)
+        }
+        val pool = real.ifEmpty { sessions }
         fun score(c: MediaController): Int {
             val st = c.playbackState?.state
             var n = when (st) {
@@ -176,10 +197,9 @@ fun readNowPlaying(ctx: Context): NowPlaying? {
             if (m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null ||
                 m.getBitmap(MediaMetadata.METADATA_KEY_ART) != null
             ) n += 5
-            if (c.packageName == "org.kde.kdeconnect_tp") n -= 20
             return n
         }
-        val active = sessions.maxByOrNull { score(it) } ?: return null
+        val active = pool.maxByOrNull { score(it) } ?: return null
         val meta = active.metadata ?: return null
         val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
@@ -337,7 +357,6 @@ fun WarpApp() {
     val ctx = LocalContext.current
     var theme by remember { mutableStateOf(FleetTheme()) }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
-    var glance by remember { mutableStateOf(Glance()) }
     var drawerOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var nowPlaying by remember { mutableStateOf<NowPlaying?>(null) }
@@ -395,7 +414,6 @@ fun WarpApp() {
     LaunchedEffect(Unit) {
         while (true) {
             theme = Fleet.fetchTheme(ctx)
-            glance = Fleet.fetchGlance()
             nowPlaying = readNowPlaying(ctx)
             delay(60_000)
         }
@@ -463,18 +481,12 @@ fun WarpApp() {
                 ) {
                     HomeScreen(
                         theme = theme, glass = glass, radius = radius,
-                        glance = glance, nowPlaying = nowPlaying,
+                        nowPlaying = nowPlaying,
                         apps = apps, dock = dock, tick = tick,
                         onOpenDrawer = { drawerOpen = true },
                         onSwipeDown = { expandNotifications(ctx) },
                         ssoUser = ssoUser,
                         onSignIn = { signInOpen = true },
-                        onGoPage = { name ->
-                            val idx = PAGES.indexOfFirst { it.name == name }
-                            if (idx >= 0) {
-                                scope.launch { pager.animateScrollToPage(idx) }
-                            }
-                        },
                     )
                 }
             } else {
@@ -558,7 +570,6 @@ fun HomeScreen(
     theme: FleetTheme,
     glass: Color,
     radius: androidx.compose.ui.unit.Dp,
-    glance: Glance,
     nowPlaying: NowPlaying?,
     apps: List<AppEntry>,
     dock: List<String>,
@@ -567,7 +578,6 @@ fun HomeScreen(
     onSwipeDown: () -> Unit,
     ssoUser: String?,
     onSignIn: () -> Unit,
-    onGoPage: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
     val now = remember(tick) { LocalDateTime.now() }
@@ -604,47 +614,6 @@ fun HomeScreen(
             fontWeight = FontWeight.Light,
         )
         Spacer(Modifier.height(20.dp))
-
-        if (glance.nextEventTitle != null) {
-            GlanceCard(glass, radius, onClick = { onGoPage("Calendar") }) {
-                Text("NEXT", color = theme.accent, fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text(
-                    glance.nextEventTitle,
-                    color = Color.White, fontSize = 17.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                glance.nextEventWhen?.let {
-                    Text(it, color = MUTED, fontSize = 13.sp)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-
-        if (glance.loaded) {
-            GlanceCard(glass, radius, onClick = { onGoPage("Todo") }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("TASKS", color = theme.accent, fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    Spacer(Modifier.weight(1f))
-                    Text("${glance.openTasks} open", color = MUTED,
-                        fontSize = 13.sp)
-                }
-                if (glance.topTasks.isEmpty()) {
-                    Text("All clear", color = Color.White, fontSize = 15.sp)
-                } else {
-                    glance.topTasks.forEach { task ->
-                        Text(
-                            "·  $task",
-                            color = Color.White, fontSize = 15.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
 
         if (nowPlaying != null) {
             PlayerCard(
@@ -822,26 +791,17 @@ fun PlayerCard(
                 nowPlaying.positionMs.toFloat() /
                     nowPlaying.durationMs.toFloat()
                 ).coerceIn(0f, 1f)
-            Slider(
-                value = fraction,
-                onValueChange = { scrubbing = it },
-                onValueChangeFinished = {
-                    scrubbing?.let {
-                        controls.seekTo(
-                            (it * nowPlaying.durationMs).toLong(),
-                        )
-                    }
+            SeekBar(
+                fraction = fraction,
+                accent = theme.accent,
+                onScrub = { scrubbing = it },
+                onSeek = { f ->
+                    controls.seekTo((f * nowPlaying.durationMs).toLong())
                     scrubbing = null
                 },
-                colors = SliderDefaults.colors(
-                    thumbColor = theme.accent,
-                    activeTrackColor = theme.accent,
-                    inactiveTrackColor =
-                        Color.White.copy(alpha = 0.18f),
-                ),
-                modifier = Modifier.fillMaxWidth().height(28.dp),
             )
             Row {
+
                 Text(
                     fmt(
                         scrubbing?.let {
@@ -860,19 +820,19 @@ fun PlayerCard(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlayerButton("⏮", theme, glass, radius, 48.dp) {
+            PlayerButton("prev", theme, glass, radius, 48.dp) {
                 controls.skipToPrevious()
             }
             Spacer(Modifier.width(18.dp))
             PlayerButton(
-                if (nowPlaying.playing) "⏸" else "▶",
+                if (nowPlaying.playing) "pause" else "play",
                 theme, glass, radius, 60.dp,
             ) {
                 if (nowPlaying.playing) controls.pause()
                 else controls.play()
             }
             Spacer(Modifier.width(18.dp))
-            PlayerButton("⏭", theme, glass, radius, 48.dp) {
+            PlayerButton("next", theme, glass, radius, 48.dp) {
                 controls.skipToNext()
             }
         }
@@ -881,7 +841,7 @@ fun PlayerCard(
 
 @Composable
 fun PlayerButton(
-    glyph: String,
+    kind: String,
     theme: FleetTheme,
     glass: Color,
     radius: androidx.compose.ui.unit.Dp,
@@ -896,7 +856,105 @@ fun PlayerButton(
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Text(glyph, color = theme.accent, fontSize = 22.sp)
+        // Drawn icons: the unicode glyphs rendered as color emoji
+        // (blue pause) or mismatched text symbols.
+        Canvas(Modifier.size(24.dp)) {
+            val w = this.size.width
+            val h = this.size.height
+            val c = theme.accent
+            fun triangle(x0: Float, x1: Float) {
+                val path = Path().apply {
+                    moveTo(x0, h * 0.18f)
+                    lineTo(x1, h * 0.5f)
+                    lineTo(x0, h * 0.82f)
+                    close()
+                }
+                drawPath(path, c)
+            }
+            fun bar(x: Float) {
+                drawRect(c, Offset(x, h * 0.18f),
+                    Size(w * 0.14f, h * 0.64f))
+            }
+            when (kind) {
+                "play" -> triangle(w * 0.28f, w * 0.80f)
+                "pause" -> {
+                    bar(w * 0.26f)
+                    bar(w * 0.60f)
+                }
+                "prev" -> {
+                    bar(w * 0.14f)
+                    val path = Path().apply {
+                        moveTo(w * 0.86f, h * 0.18f)
+                        lineTo(w * 0.36f, h * 0.5f)
+                        lineTo(w * 0.86f, h * 0.82f)
+                        close()
+                    }
+                    drawPath(path, c)
+                }
+                "next" -> {
+                    triangle(w * 0.14f, w * 0.64f)
+                    bar(w * 0.72f)
+                }
+            }
+        }
+    }
+}
+
+/** Round-thumb seek bar; Material Slider's thumb is a vertical bar. */
+@Composable
+fun SeekBar(
+    fraction: Float,
+    accent: Color,
+    onScrub: (Float?) -> Unit,
+    onSeek: (Float) -> Unit,
+) {
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth().height(28.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
+        fun fracAt(x: Float) = (x / widthPx).coerceIn(0f, 1f)
+        var lastScrub = fraction
+        val trackWidth = maxWidth
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures { offset -> onSeek(fracAt(offset.x)) }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            lastScrub = fracAt(offset.x)
+                            onScrub(lastScrub)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            lastScrub = fracAt(change.position.x)
+                            onScrub(lastScrub)
+                        },
+                        onDragEnd = { onSeek(lastScrub) },
+                        onDragCancel = { onScrub(null) },
+                    )
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier.fillMaxWidth().height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.18f)),
+            )
+            Box(
+                Modifier.width(trackWidth * fraction).height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accent),
+            )
+            Box(
+                Modifier
+                    .offset(x = (trackWidth - 18.dp) * fraction)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+        }
     }
 }
 
