@@ -1,5 +1,7 @@
 package dev.rileyboughner.warp
 
+import androidx.activity.compose.BackHandler
+
 import android.webkit.CookieManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -435,6 +437,7 @@ private fun EventForm(
     onCancel: () -> Unit,
     onSaved: () -> Unit,
 ) {
+    BackHandler { onCancel() }
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
@@ -545,11 +548,6 @@ private fun EventForm(
                 else error = "Could not save — check connection, retry"
             }
         }
-        Text(
-            "Cancel", color = PAGE_MUTED, fontSize = 15.sp,
-            modifier = Modifier.clickable { onCancel() }
-                .padding(vertical = 6.dp),
-        )
         Spacer(Modifier.height(28.dp))
     }
 
@@ -568,11 +566,6 @@ private fun EventForm(
                     }
                     pickDate = false
                 }) { Text("OK") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pickDate = false }) {
-                    Text("Cancel")
-                }
             },
         ) {
             DatePicker(state = state)
@@ -604,12 +597,6 @@ private fun EventForm(
                     pickStart = false
                     pickEnd = false
                 }) { Text("OK") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    pickStart = false
-                    pickEnd = false
-                }) { Text("Cancel") }
             },
             text = { TimePicker(state = state) },
         )
@@ -1228,6 +1215,7 @@ private fun ComposeForm(
     onCancel: () -> Unit,
     onSent: () -> Unit,
 ) {
+    BackHandler { onCancel() }
     val scope = rememberCoroutineScope()
     var accounts by remember {
         mutableStateOf<List<MailApi.Account>>(emptyList())
@@ -1299,11 +1287,6 @@ private fun ComposeForm(
                 if (failure == null) onSent() else error = failure
             }
         }
-        Text(
-            "Cancel", color = PAGE_MUTED, fontSize = 15.sp,
-            modifier = Modifier.clickable { onCancel() }
-                .padding(vertical = 6.dp),
-        )
         Spacer(Modifier.height(28.dp))
     }
 }

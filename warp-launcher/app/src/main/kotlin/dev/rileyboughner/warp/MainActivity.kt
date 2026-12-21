@@ -149,19 +149,41 @@ fun hasNotificationAccess(ctx: Context): Boolean =
     androidx.core.app.NotificationManagerCompat
         .getEnabledListenerPackages(ctx).contains(ctx.packageName)
 
+private val artworkUriCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
 fun readNowPlaying(ctx: Context): NowPlaying? {
     return try {
         val manager = ctx.getSystemService(MediaSessionManager::class.java)
         val component = ComponentName(ctx, NowPlayingListener::class.java)
         val sessions = manager.getActiveSessions(component)
-        val active = sessions.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PLAYING
-        } ?: sessions.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PAUSED
-        } ?: sessions.firstOrNull()
-        val meta = active?.metadata ?: return null
+        // Prefer a playing session with rich metadata (real title,
+        // artist, artwork, duration) over a bare mirror like KDE
+        // Connect's MPRIS proxy, whose title is just the app name.
+        fun score(c: MediaController): Int {
+            val st = c.playbackState?.state
+            var n = when (st) {
+                PlaybackState.STATE_PLAYING -> 100
+                PlaybackState.STATE_PAUSED -> 50
+                else -> 0
+            }
+            val m = c.metadata ?: return n
+            val title = m.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?: m.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            if (!title.isNullOrBlank()) n += 10
+            if (m.getString(MediaMetadata.METADATA_KEY_ARTIST) != null) n += 5
+            if (m.getString(MediaMetadata.METADATA_KEY_ALBUM) != null) n += 3
+            if (m.getLong(MediaMetadata.METADATA_KEY_DURATION) > 0) n += 5
+            if (m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null ||
+                m.getBitmap(MediaMetadata.METADATA_KEY_ART) != null
+            ) n += 5
+            if (c.packageName == "org.kde.kdeconnect_tp") n -= 20
+            return n
+        }
+        val active = sessions.maxByOrNull { score(it) } ?: return null
+        val meta = active.metadata ?: return null
         val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM)
             ?: return null
         val state = active.playbackState
         val position = if (state != null &&
@@ -173,22 +195,60 @@ fun readNowPlaying(ctx: Context): NowPlaying? {
         } else {
             state?.position ?: 0L
         }
+        var artwork = meta.getBitmap(
+            MediaMetadata.METADATA_KEY_ALBUM_ART,
+        ) ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        if (artwork == null) {
+            val uri = meta.getString(
+                MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+            ) ?: meta.getString(MediaMetadata.METADATA_KEY_ART_URI)
+                ?: meta.getString(
+                    MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+                )
+            if (uri != null) {
+                artwork = artworkUriCache[uri]
+                if (artwork == null) {
+                    Thread {
+                        try {
+                            val bmp = java.net.URL(uri).openStream().use {
+                                android.graphics.BitmapFactory.decodeStream(it)
+                            }
+                            if (bmp != null) artworkUriCache[uri] = bmp
+                        } catch (e: Exception) {
+                            // Artwork is decorative; title still shows.
+                        }
+                    }.start()
+                }
+            }
+        }
+        val sourceLabel = try {
+            val pm = ctx.packageManager
+            pm.getApplicationLabel(
+                pm.getApplicationInfo(active.packageName, 0),
+            ).toString()
+        } catch (e: Exception) {
+            null
+        }
         NowPlaying(
             title = title,
             artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
                 ?: meta.getString(
                     MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,
-                ),
+                )
+                ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM)
+                ?.takeIf { it != title }
+                ?: meta.getString(
+                    MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION,
+                )
+                ?: sourceLabel?.takeIf { it != title },
             pkg = active.packageName,
             playing = state?.state == PlaybackState.STATE_PLAYING,
             positionMs = position.coerceAtLeast(0L),
             durationMs = meta.getLong(
                 MediaMetadata.METADATA_KEY_DURATION,
             ).coerceAtLeast(0L),
-            artwork = meta.getBitmap(
-                MediaMetadata.METADATA_KEY_ALBUM_ART,
-            ) ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
+            artwork = artwork,
             controller = active,
         )
     } catch (e: Exception) {
@@ -282,7 +342,6 @@ fun WarpApp() {
     var query by remember { mutableStateOf("") }
     var nowPlaying by remember { mutableStateOf<NowPlaying?>(null) }
     var tick by remember { mutableStateOf(0) }
-    var overlayUrl by remember { mutableStateOf<String?>(null) }
     var signInOpen by remember { mutableStateOf(false) }
     var ssoUser by remember { mutableStateOf(Sso.signedInUser(ctx)) }
     LaunchedEffect(ssoUser) {
@@ -353,18 +412,17 @@ fun WarpApp() {
         if (HomeSignal.count.value > 0) {
             drawerOpen = false
             query = ""
-            overlayUrl = null
             pager.animateScrollToPage(MAIN_PAGE)
         }
     }
 
-    BackHandler(enabled = overlayUrl != null) { overlayUrl = null }
+    BackHandler(enabled = signInOpen) { signInOpen = false }
     BackHandler(enabled = drawerOpen) {
         drawerOpen = false
         query = ""
     }
     BackHandler(
-        enabled = overlayUrl == null && !drawerOpen &&
+        enabled = !signInOpen && !drawerOpen &&
             pager.currentPage != MAIN_PAGE,
     ) {
         scope.launch { pager.animateScrollToPage(MAIN_PAGE) }
@@ -456,7 +514,13 @@ fun WarpApp() {
                 onOpenUrl = { url ->
                     drawerOpen = false
                     query = ""
-                    overlayUrl = url
+                    // Open the app itself, never wrapped in Warp.
+                    Fleet.openUrl(ctx, url, apps)
+                },
+                onOpenWeb = { q ->
+                    drawerOpen = false
+                    query = ""
+                    Fleet.openWeb(ctx, q)
                 },
                 ssoUser = ssoUser,
                 onSignOut = {
@@ -473,55 +537,6 @@ fun WarpApp() {
                     prefs.edit().putString("dock", next.joinToString(",")).apply()
                 },
             )
-        }
-
-        // Universal-search result overlay, same cookie store. Close pill
-        // sits in its own top row so it never overlaps page content.
-        overlayUrl?.let { url ->
-            Column(
-                modifier = Modifier.fillMaxSize().background(BG),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(radius))
-                            .background(glass)
-                            .border(
-                                1.dp, Color.White.copy(alpha = 0.08f),
-                                RoundedCornerShape(radius),
-                            )
-                            .clickable { overlayUrl = null }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Text("Close", color = Color.White, fontSize = 14.sp)
-                    }
-                }
-                AndroidView(
-                    factory = {
-                        val web = makeWebView(ctx, url) { themeState.value }
-                        val baseClient = web.webViewClient
-                        web.webViewClient = object : WebViewClient() {
-                            override fun onPageFinished(
-                                view: WebView?, finishedUrl: String?,
-                            ) {
-                                baseClient.onPageFinished(view, finishedUrl)
-                                Sso.tokenSeedScript(ctx, url)?.let { script ->
-                                    view?.evaluateJavascript(script, null)
-                                }
-                            }
-                        }
-                        web
-                    },
-                    modifier = Modifier.fillMaxWidth().weight(1f)
-                        .navigationBarsPadding(),
-                )
-            }
         }
 
         if (signInOpen) {
@@ -933,6 +948,7 @@ fun Drawer(
     onQuery: (String) -> Unit,
     onLaunch: (AppEntry) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onOpenWeb: (String) -> Unit,
     ssoUser: String?,
     onSignOut: () -> Unit,
     onPin: (AppEntry) -> Unit,
@@ -999,6 +1015,8 @@ fun Drawer(
                             ?: outcome.hits.firstOrNull()?.let {
                                 onOpenUrl(it.url)
                             }
+                            ?: query.trim().takeIf { it.isNotEmpty() }
+                                ?.let(onOpenWeb)
                     },
                 ),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -1008,7 +1026,7 @@ fun Drawer(
 
         if (query.isBlank()) {
             Text(
-                "Music, shows, files, events, tasks, recipes, photos… " +
+                "Music, shows, files, events, tasks, recipes, photos, web… " +
                     "Long-press an app to pin it to the dock",
                 color = MUTED, fontSize = 12.sp,
             )
@@ -1114,6 +1132,31 @@ fun Drawer(
                                     onOpenUrl(url)
                                 }
                                 .padding(horizontal = 10.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+                // Web last: fleet results first, Vivaldi fallback.
+                item(key = "web-h") { GroupHeader("Web", theme) }
+                item(key = "web-row") {
+                    val q = query.trim()
+                    val asUrl = Fleet.looksLikeUrl(q)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(radius))
+                            .clickable {
+                                keyboard?.hide()
+                                onOpenWeb(q)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            if (asUrl) "Open $q" else "Search \u201C$q\u201D",
+                            color = Color.White, fontSize = 16.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "in Vivaldi", color = MUTED, fontSize = 13.sp,
                         )
                     }
                 }
@@ -1249,11 +1292,6 @@ fun SignInOverlay(
                     fontWeight = FontWeight.Bold,
                 )
             }
-            Text(
-                "Cancel", color = MUTED, fontSize = 15.sp,
-                modifier = Modifier.clickable { onClose() }
-                    .padding(vertical = 4.dp),
-            )
         }
     }
 }

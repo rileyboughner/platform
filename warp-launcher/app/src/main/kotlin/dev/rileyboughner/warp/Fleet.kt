@@ -166,6 +166,104 @@ object Fleet {
         ctx.startActivity(view)
     }
 
+    private val HOST_APP = mapOf(
+        "calendar.rileyboughner.dev" to "Calendar",
+        "tasks.rileyboughner.dev" to "Tasks",
+        "inbox.rileyboughner.dev" to "Inbox",
+        "loom.rileyboughner.dev" to "Loom",
+        "weave.rileyboughner.dev" to "Weave",
+        "reel.rileyboughner.dev" to "Reel",
+        "photos.rileyboughner.dev" to "Photos",
+        "forge.rileyboughner.dev" to "Forge",
+        "recipes.rileyboughner.dev" to "Recipes",
+        "goals.rileyboughner.dev" to "Goals",
+        "dashboard.rileyboughner.dev" to "Platform",
+    )
+
+    /**
+     * Open a fleet deep link in the app itself: the installed PWA
+     * (by label) when present so the exact item opens in its own
+     * window, else the default browser. Never a Warp wrapper.
+     */
+    fun openUrl(ctx: Context, url: String, apps: List<AppEntry>) {
+        val uri = android.net.Uri.parse(url)
+        val appName = HOST_APP[uri.host]
+        val pwa = appName?.let { name ->
+            apps.firstOrNull {
+                it.label.equals(name, ignoreCase = true) &&
+                    it.packageName.startsWith("org.chromium.webapk")
+            }
+        }
+        if (pwa != null) {
+            try {
+                ctx.startActivity(
+                    Intent(Intent.ACTION_VIEW, uri)
+                        .setPackage(pwa.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                return
+            } catch (e: Exception) {
+                Log.e("Warp", "PWA deep link failed for $url", e)
+            }
+        }
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW, uri)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    fun looksLikeUrl(q: String): Boolean {
+        if (q.contains(" ") || q.isBlank()) return false
+        if (q.startsWith("http://") || q.startsWith("https://")) return true
+        return Regex(
+            "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+([/?#].*)?$",
+        ).matches(q)
+    }
+
+    /** Web search / URL in Vivaldi, its default search engine. */
+    fun openWeb(ctx: Context, query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        val vivaldi = "com.vivaldi.browser"
+        if (looksLikeUrl(q)) {
+            val url = if (q.startsWith("http")) q else "https://$q"
+            try {
+                ctx.startActivity(
+                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .setPackage(vivaldi)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                return
+            } catch (e: Exception) {
+                Log.e("Warp", "Vivaldi URL open failed", e)
+            }
+            ctx.startActivity(
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            return
+        }
+        try {
+            ctx.startActivity(
+                Intent(Intent.ACTION_WEB_SEARCH)
+                    .setPackage(vivaldi)
+                    .putExtra(android.app.SearchManager.QUERY, q)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (e: Exception) {
+            Log.e("Warp", "Vivaldi web search failed", e)
+            ctx.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    android.net.Uri.parse(
+                        "https://duckduckgo.com/?q=" +
+                            android.net.Uri.encode(q),
+                    ),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
     // ---------- Loom CalDAV glance ----------
 
     private fun dav(method: String, url: String, body: String): String? {

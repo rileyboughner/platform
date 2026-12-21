@@ -15,7 +15,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: reel-server
-          image: docker.io/library/reel-server:20261218-per-user
+          image: docker.io/library/reel-server:20261220-mediasession
           imagePullPolicy: Never
           envFrom:
             - secretRef: {name: reel-env}
@@ -84,7 +84,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: reel-web
-          image: docker.io/library/reel-web:20261220-deeplink
+          image: docker.io/library/reel-web:20261220-mediasession
           imagePullPolicy: Never
           ports: [{containerPort: 5174}]
           resources:
