@@ -29,3 +29,18 @@ Limitation: credentialed admin-vs-rileyboughner isolation is not probed
 with real passwords; dedicated throwaway test accounts would make that
 check stronger. `job_agent.py` integration and `config.json` stay
 desktop-local because they contain Riley's application profile.
+
+First-batch fix (2026-12-20 night, Riley approved): desktop
+`immich_postgres` published 5432 on all interfaces and
+`nextcloud_postgres` did the same on 5433 (legacy docker-compose
+DBs for the old desktop k8s Immich/Nextcloud; pg_hba required
+scram-sha-256 remotely, trust only local/loopback). No client had
+connected since 2026-11-23 — live Immich runs on server with its
+own internal-only DB, Nextcloud was taken down 2026-12-18, and the
+desktop k8s consumers pointed at stale LAN IP 192.168.1.125. Both
+compose files on desktop (`~/.homelab/services/kubernetes/*/`)
+now bind `127.0.0.1` only; containers were recreated live (no
+NixOS rebuild, job agent untouched), localhost verified connecting,
+tailnet/LAN verified refused, data intact. Desktop homelab commit
+17c24b2 is local-only: GitHub homelab main had already deleted
+those compose files, so pushing would resurrect them.
