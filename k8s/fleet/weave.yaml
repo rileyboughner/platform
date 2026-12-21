@@ -84,7 +84,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: weave-web
-          image: docker.io/library/weave-web:20261220-echodot
+          image: docker.io/library/weave-web:20261220-dotnowplaying
           imagePullPolicy: Never
           ports: [{containerPort: 5173}]
           resources:
