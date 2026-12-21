@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# Dedicated full-screen server-mode UI on tty1. Enter = exit to Hyprland.
+# Whole screen (alternate buffer), art centered with status under it,
+# metrics (GPU/RAM/CPU) bottom left, queue top-left, applied right.
+# No clock, no header text, no caption text. Dec 20 13:22 (Riley):
+# one little guy, face/props change with the agent's action.
+# Dec 20 14:52 ghosting fix: a kernel printk to tty1 (logitech-hidpp
+# error, console loglevel=4) scrolled the VT one line; rows the layout
+# doesn't redraw kept the shifted previous frame (QUEUE/APPLIED/status/
+# GPU duplicated one row up, frozen for ~25 min). Fix: every frame is
+# buffered to a temp file, then emitted after a full-screen clear in
+# one write, and the cursor parks top-left instead of the bottom row
+# so a printk writes from the top and cannot scroll the screen. Any
+# stray console output now survives at most one frame (~1s).
+export PATH="$HOME/.nix-profile/bin:/run/current-system/sw/bin:$PATH"
+FLAG="$HOME/.local/state/server-mode"
+ORANGE='\033[38;5;208m'; CYAN='\033[38;5;81m'; GREEN='\033[38;5;114m'
+RED='\033[38;5;203m'; YELLOW='\033[38;5;221m'; PURPLE='\033[38;5;141m'
+DIM='\033[2m'; BOLD='\033[1m'; RESET='\033[0m'
+FRAME=0
+GPU=""; MEM=""; CPU="--"
+PREV_CPU_TOTAL=0; PREV_CPU_IDLE=0
+cpu_pct() {
+  local _ u n s idle iowait irq softirq steal rest total dt di
+  read -r _ u n s idle iowait irq softirq steal rest < /proc/stat
+  total=$((u+n+s+idle+iowait+irq+softirq+steal)); idle=$((idle+iowait))
+  if [ "$PREV_CPU_TOTAL" -eq 0 ]; then
+    PREV_CPU_TOTAL=$total; PREV_CPU_IDLE=$idle; sleep 0.2
+    read -r _ u n s idle iowait irq softirq steal rest < /proc/stat
+    total=$((u+n+s+idle+iowait+irq+softirq+steal)); idle=$((idle+iowait))
+  fi
+  dt=$((total-PREV_CPU_TOTAL)); di=$((idle-PREV_CPU_IDLE))
+  PREV_CPU_TOTAL=$total; PREV_CPU_IDLE=$idle
+  if [ "$dt" -gt 0 ]; then CPU=$(( (dt-di)*100/dt )); else CPU="--"; fi
+}
+
+jget() {
+  sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p; s/.*\"$1\": *\([0-9]*\).*/\1/p" "$HOME/job-agent/status.json" 2>/dev/null | head -1
+}
+draw_line() { printf '\033[%d;1H\033[K%b' "$1" "$2"; }
+# Side panel: $1=col $2=width $3=title $4=color $5=file $6=empty-msg $7=max item rows
+draw_panel() {
+  local col=$1 w=$2 title=$3 color=$4 file=$5 empty=$6 maxn=$7
+  local -a items=()
+  if [ -f "$file" ]; then
+    while IFS= read -r l; do [ -n "$l" ] && items+=("$l"); done < "$file"
+  fi
+  local sep; sep=$(printf '%*s' "$w" '' | tr ' ' '-')
+  printf '\033[2;%dH%b%-*s%b' "$col" "${color}${BOLD}" "$w" "${title:0:$w}" "$RESET"
+  printf '\033[3;%dH%b%-*s%b' "$col" "$DIM" "$w" "$sep" "$RESET"
+  local r=4 i shown=0 total=${#items[@]}
+  if [ "$total" -eq 0 ]; then
+    printf '\033[%d;%dH%b%-*s%b' "$r" "$col" "$DIM" "$w" "${empty:0:$w}" "$RESET"
+    return
+  fi
+  for ((i=0; i<total && shown<maxn; i++)); do
+    if [ $((total - i)) -gt $((maxn - shown)) ] && [ $((shown + 1)) -eq "$maxn" ]; then
+      printf '\033[%d;%dH%b%-*s%b' "$r" "$col" "$DIM" "$w" "+$((total - i)) more" "$RESET"
+      break
+    fi
+    printf '\033[%d;%dH%-*s' "$r" "$col" "$w" "${items[$i]:0:$w}"
+    r=$((r+1)); shown=$((shown+1))
+  done
+}
+center_pad() {
+  local p=$(( (COLS - $1) / 2 )); [ "$p" -lt 0 ] && p=0; printf '%s' "$p"
+}
+
+# One little guy, same body every state; face and props show the
+# action. Plain ASCII, max 34 cols, animated, no words under him.
+build_art() {
+  local state=$1 f=$((FRAME % 4))
+  ART_COLOR="$CYAN"
+  # Face parts, set per state below.
+  local brow1='  _    _  ' eyes=' (o)  (o) ' mouth='    __    '
+  local arm_l='  \ ' arm_r=' /  ' prop1='' prop2='' feet='      (__)  (__)      '
+  case "$state" in
+    discovering|hunting)
+      # Scanning: eyes sweep side to side, magnifier up.
+      case $f in
+        0) eyes=' (<)  (<) ' ;;
+        1) eyes=' (o)  (o) ' ;;
+        2) eyes=' (>)  (>) ' ;;
+        *) eyes=' (o)  (o) ' ;;
+      esac
+      brow1='  _    _  '; mouth='    ..    '
+      arm_l='  \ '; arm_r=' /O-'
+      prop1='   .    *         .     '
+      prop2='        .        *      '
+      ;;
+    scoring)
+      # Thinking: eyes up, hand to chin, thought bubbles.
+      ART_COLOR="$PURPLE"
+      brow1='  ^    ^  '; eyes=' (o)  (o) '; mouth='    ~~    '
+      arm_l='  \ '; arm_r=' _/ '
+      prop1='                    o   '
+      prop2='                  o     '
+      [ $f -eq 3 ] && prop1='                    ?   '
+      ;;
+    applying)
+      # Typing: focused eyes, hands on a keyboard.
+      ART_COLOR="$ORANGE"
+      brow1='  \    /  '; eyes=' (>)  (<) '; mouth='    --    '
+      arm_l='  \_'; arm_r='_ / '
+      if [ $((FRAME % 2)) -eq 0 ]; then
+        feet='     [_][_][_][_]       '
+      else
+        feet='     [ ][x][ ][x]       '
+      fi
+      ;;
+    submitted)
+      # Happy: arms up, confetti.
+      ART_COLOR="$GREEN"
+      brow1='  ^    ^  '; eyes=' (^)  (^) '; mouth='    \_/   '
+      arm_l=' \  '; arm_r='  / '
+      if [ $((FRAME % 2)) -eq 0 ]; then
+        prop1='  *     .     *     .   '
+        prop2='     .     *     .      '
+      else
+        prop1='     .     *     .      '
+        prop2='  *     .     *     .   '
+      fi
+      ;;
+    blocked|unknown)
+      # Dizzy: X eyes, shrug, warning mark.
+      ART_COLOR="$RED"
+      brow1='  \    /  '; eyes=' (x)  (x) '; mouth='    ~~    '
+      arm_l=' _/ '; arm_r=' \_ '
+      prop1='           !            '
+      [ $((FRAME % 2)) -eq 1 ] && prop1='           .            '
+      ;;
+    waiting)
+      # Chilling: shades on, drink in hand, Zzz drifting.
+      ART_COLOR="$YELLOW"
+      brow1='          '; eyes=' [==][==] '; mouth='    \_/   '
+      arm_l='  \ '; arm_r=' /|_|'
+      case $((FRAME % 3)) in
+        0) prop1='                    z   ' ;;
+        1) prop1='                   Z    ' ;;
+        *) prop1='                  z     ' ;;
+      esac
+      prop2='     ~              ~   '
+      ;;
+    *)
+      # Starting/stopped: antenna up, eyes open.
+      prop1='           |            '
+      prop2='           *            '
+      ;;
+  esac
+  # Blink: open eyes close for one frame in calm states.
+  if [ $f -eq 3 ]; then
+    case "$state" in
+      discovering|scoring) eyes=' (-)  (-) ' ;;
+    esac
+  fi
+  ART_LINES=(
+    "$prop1"
+    "$prop2"
+    '        .-""""-.        '
+    "       /$brow1\\       "
+    "      |$eyes|      "
+    "      |$mouth|      "
+    '       \  .--.  /       '
+    "        '-....-'        "
+    "   $arm_l   |    |   $arm_r   "
+    '         /|    |\         '
+    '        _/ |  | \_        '
+    "$feet"
+  )
+}
+
+# draw_frame emits one frame at absolute rows; render() below buffers
+# it and precedes it with a full clear so no stale row can survive.
+draw_frame() {
+  FRAME=$((FRAME+1))
+  if [ -n "$DASH_RENDER_TEST" ]; then
+    COLS=${DASH_RENDER_TEST%x*}; ROWS=${DASH_RENDER_TEST#*x}
+  else
+    COLS=$(tput cols 2>/dev/null || echo 80)
+    ROWS=$(tput lines 2>/dev/null || echo 24)
+  fi
+  cpu_pct
+  if [ $((FRAME % 5)) -eq 1 ] || [ -z "$GPU" ]; then
+    GPU=$(nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null)
+    MEM=$(free -h 2>/dev/null | awk '/^Mem:/{print $3" / "$2}')
+  fi
+  IFS=', ' read -r GTEMP GUTIL GUSED GTOT <<< "$GPU"
+  AGENT=$(jget state); AACT=$(jget activity); ACUR=$(jget current)
+  AQUEUE=$(jget queue); ALAST=$(jget last); ALASTWHY=$(jget last_why)
+  ALASTSTAGE=$(jget last_stage); AHUNT=$(jget hunt_summary)
+  [ -n "$DASH_RENDER_TEST_STATE" ] && AGENT="$DASH_RENDER_TEST_STATE"
+  if systemctl --user is-active --quiet job-agent.service 2>/dev/null || [ -n "$DASH_RENDER_TEST" ]; then
+    AICON="${GREEN}[o]${RESET}"
+  else
+    AICON="[ ]"; AGENT="${AGENT:-stopped} (service off)"
+  fi
+  build_art "${AGENT%% *}"
+
+  # Layout (Riley Dec 20 13:18): queue top-LEFT, applied RIGHT, art
+  # centered with status/now/last under it, metrics BOTTOM LEFT,
+  # no clock, no header text.
+  local SW=38
+  [ "$COLS" -lt 160 ] && SW=32
+  [ "$COLS" -lt 120 ] && SW=26
+  [ "$COLS" -lt 100 ] && SW=18
+  # Free center band between the side panels.
+  local CW=$((COLS - 2*SW - 6))
+  [ "$CW" -lt 24 ] && CW=24
+  local NOW="${ACUR:-$AACT}"
+  [ -n "$ACUR" ] && [ -n "$AACT" ] && NOW="$ACUR - $AACT"
+  local LASTLINE="$ALAST"
+  [ -n "$ALASTWHY" ] && LASTLINE="$ALAST - ${ALASTSTAGE:+[$ALASTSTAGE] }$ALASTWHY"
+  # Idle bug/security hunt: its summary owns the last line while hunting
+  # or waiting; application states keep their own last-result line.
+  case "$AGENT" in
+    hunting|waiting) [ -n "$AHUNT" ] && LASTLINE="$AHUNT" ;;
+  esac
+  local STXT="status  $AICON ${AGENT:-starting}"
+  local STXT_PLAIN="status  [o] ${AGENT:-starting}"
+  local NTXT="now     ${NOW}"
+  local LTXT="last    ${LASTLINE}"
+  NTXT="${NTXT:0:$CW}"; LTXT="${LTXT:0:$CW}"
+  local METRICS=(
+    "GPU     RTX 3080  ${GTEMP:-?}C  util ${GUTIL:-?}%  VRAM ${GUSED:-?}/${GTOT:-?} MiB"
+    "RAM     $MEM"
+    "CPU     ${CPU}%"
+  )
+
+  # Center block: art, blank, status/now/last.
+  local block_h=$(( ${#ART_LINES[@]} + 4 ))
+  local vpad=$(( (ROWS - block_h) / 2 )); [ "$vpad" -lt 1 ] && vpad=1
+  local r=$vpad line pad art_w=0
+  for line in "${ART_LINES[@]}"; do
+    [ ${#line} -gt $art_w ] && art_w=${#line}
+  done
+  pad=$(center_pad $art_w)
+  for line in "${ART_LINES[@]}"; do
+    printf '\033[%d;%dH\033[K%b%s%b' "$r" $((pad+1)) "$ART_COLOR" "$line" "$RESET"
+    r=$((r+1))
+  done
+  r=$((r+1))
+  local sw=${#STXT_PLAIN}
+  [ ${#NTXT} -gt $sw ] && sw=${#NTXT}
+  [ ${#LTXT} -gt $sw ] && sw=${#LTXT}
+  pad=$(center_pad $sw)
+  printf '\033[%d;%dH\033[K%b%s%b' "$r" $((pad+1)) "${ORANGE}${BOLD}" "${STXT%%  *}" "$RESET"
+  printf '%b' "${STXT#status}"
+  r=$((r+1))
+  printf '\033[%d;%dH\033[K%s' "$r" $((pad+1)) "$NTXT"; r=$((r+1))
+  printf '\033[%d;%dH\033[K%s' "$r" $((pad+1)) "$LTXT"; r=$((r+1))
+  # Metrics bottom left, above footer.
+  local metrics_top=$((ROWS - 4))
+  [ "$metrics_top" -lt 6 ] && metrics_top=6
+  r=$metrics_top
+  for line in "${METRICS[@]}"; do
+    printf '\033[%d;2H\033[K%s' "$r" "${line:0:$((COLS-SW-6))}"; r=$((r+1))
+  done
+  local queue_items=$((metrics_top - 5)); [ "$queue_items" -lt 1 ] && queue_items=1
+  local applied_items=$((ROWS - 6)); [ "$applied_items" -lt 1 ] && applied_items=1
+  local applied_n=0
+  [ -f "$HOME/job-agent/applied.txt" ] && applied_n=$(grep -c . "$HOME/job-agent/applied.txt" 2>/dev/null || echo 0)
+  draw_panel 2 "$SW" "QUEUE (${AQUEUE:-0})" "$ORANGE" \
+    "$HOME/job-agent/queue.txt" "(discovering...)" "$queue_items"
+  draw_panel $((COLS - SW)) "$SW" "APPLIED (${applied_n})" "$GREEN" \
+    "$HOME/job-agent/applied.txt" "(none yet)" "$applied_items"
+  local foot="[ ENTER ] wake desktop + stop AI server"
+  draw_line "$ROWS" "$(printf '%*s' "$(center_pad ${#foot})" '')${ORANGE}${BOLD}[ ENTER ]${RESET} wake desktop + stop AI server"
+  # Park top-left, NOT bottom row: kernel printk writes at the cursor,
+  # and a newline on the last row scrolls the whole VT up one line
+  # (the Dec 20 ghosting). From row 1 it cannot scroll; the next
+  # frame's full clear erases it within ~1s.
+  printf '\033[1;1H'
+}
+
+render() {
+  local frame_file
+  frame_file=$(mktemp "${TMPDIR:-/tmp}/server-mode-dashboard-frame.XXXXXX" 2>/dev/null) || {
+    # No temp file: still clear first so ghosts cannot persist.
+    printf '\033[H\033[2J'
+    draw_frame
+    return
+  }
+  # Redirection keeps draw_frame in this shell (FRAME/GPU/CPU state
+  # survives); the screen only changes once the whole frame is ready,
+  # so the clear+redraw lands as one write with no visible blanking.
+  draw_frame > "$frame_file"
+  printf '\033[H\033[2J'
+  cat "$frame_file"
+  rm -f "$frame_file"
+}
+
+if [ -n "$DASH_RENDER_TEST" ]; then
+  render
+  printf '\n'
+  exit 0
+fi
+
+mkdir -p "$(dirname "$FLAG")"
+touch "$FLAG"
+systemctl --user start ollama.service job-agent.service 2>/dev/null
+cleanup() {
+  rm -f "$FLAG"
+  systemctl --user stop ollama.service job-agent.service 2>/dev/null
+  printf '\033[0m\033[?25h\033[?1049l'
+}
+trap cleanup EXIT
+trap ':' WINCH
+printf '\033[?1049h\033[?25l\033[2J'
+while true; do
+  render
+  IFS= read -r -s -n 1 -t 1 key || continue
+  case "$key" in
+    ""|$'\n'|$'\r') break ;;
+  esac
+done
