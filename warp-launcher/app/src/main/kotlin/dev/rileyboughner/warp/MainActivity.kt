@@ -122,7 +122,6 @@ private val PAGES = listOf(
     WarpPage("Calendar", null),
     WarpPage("Todo", null),
     WarpPage("Inbox", null),
-    WarpPage("Dashboard", "https://dashboard.rileyboughner.dev"),
 )
 private const val MAIN_PAGE = 1
 
@@ -698,7 +697,7 @@ fun HomeScreen(
                     fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text("Sign in once for every app", color = Color.White,
                     fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Calendar, Todo, Inbox, Dashboard, search",
+                Text("Calendar, Todo, Inbox, search",
                     color = MUTED, fontSize = 13.sp)
             }
             Spacer(Modifier.height(12.dp))
@@ -1389,7 +1388,7 @@ fun SignInOverlay(
             Text("Fleet", color = Color.White, fontSize = 28.sp,
                 fontWeight = FontWeight.Bold)
             Text(
-                "One sign-in for Calendar, Todo, Inbox, Dashboard, " +
+                "One sign-in for Calendar, Todo, Inbox, " +
                     "Weave, Reel, Photos, Recipes, Forge, Goals. " +
                     "Password is used once and never stored.",
                 color = MUTED, fontSize = 14.sp,

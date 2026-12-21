@@ -32,8 +32,8 @@ android {
         applicationId = "dev.rileyboughner.warp"
         minSdk = 29
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.7.0"
+        versionCode = 10
+        versionName = "0.7.1"
 
         // Loom CalDAV app password, baked at build time from the
         // environment (never committed), same pattern as Boner.
