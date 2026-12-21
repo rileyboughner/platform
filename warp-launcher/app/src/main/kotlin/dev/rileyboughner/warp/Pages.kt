@@ -99,7 +99,7 @@ private fun PageShell(
         modifier = Modifier.fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(theme.accent.copy(alpha = 0.10f), PAGE_BG),
+                    colors = listOf(theme.accent.copy(alpha = 0.10f), Color.Transparent),
                     radius = 1400f,
                 ),
             )

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext only to the theme-sync hub on Riley's LAN/tailnet. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.2</domain>
+        <domain includeSubdomains="false">100.124.77.118</domain>
+        <domain includeSubdomains="false">server.taila93a39.ts.net</domain>
+    </domain-config>
+</network-security-config>

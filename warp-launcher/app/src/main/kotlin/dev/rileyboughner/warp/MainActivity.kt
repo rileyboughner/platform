@@ -79,6 +79,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -403,17 +407,15 @@ fun WarpApp() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val prefs = remember { ctx.getSharedPreferences("warp", Context.MODE_PRIVATE) }
-    var dock by remember {
-        mutableStateOf(
-            prefs.getString("dock", "")!!.split(",").filter { it.isNotBlank() },
-        )
+    var wallpaper by remember {
+        mutableStateOf<ImageBitmap?>(WallpaperSync.cached(ctx))
     }
 
     LaunchedEffect(Unit) { apps = Fleet.loadApps(ctx) }
     LaunchedEffect(Unit) {
         while (true) {
             theme = Fleet.fetchTheme(ctx)
+            wallpaper = WallpaperSync.sync(ctx) ?: wallpaper
             nowPlaying = readNowPlaying(ctx)
             delay(60_000)
         }
@@ -450,6 +452,18 @@ fun WarpApp() {
     val glass = Color.White.copy(alpha = theme.glass.coerceIn(0.03f, 0.3f))
 
     Box(modifier = Modifier.fillMaxSize().background(BG)) {
+        wallpaper?.let { wp ->
+            Image(
+                bitmap = wp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.48f)),
+            )
+        }
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
@@ -473,7 +487,7 @@ fun WarpApp() {
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    theme.accent.copy(alpha = 0.10f), BG,
+                                    theme.accent.copy(alpha = 0.10f), Color.Transparent,
                                 ),
                                 radius = 1400f,
                             ),
@@ -482,7 +496,7 @@ fun WarpApp() {
                     HomeScreen(
                         theme = theme, glass = glass, radius = radius,
                         nowPlaying = nowPlaying,
-                        apps = apps, dock = dock, tick = tick,
+                        apps = apps, tick = tick,
                         onOpenDrawer = { drawerOpen = true },
                         onSwipeDown = { expandNotifications(ctx) },
                         ssoUser = ssoUser,
@@ -542,12 +556,7 @@ fun WarpApp() {
                     query = ""
                     webViews.values.forEach { it.reload() }
                 },
-                onPin = { app ->
-                    val next = (dock.filter { it != app.packageName } +
-                        app.packageName).takeLast(4)
-                    dock = next
-                    prefs.edit().putString("dock", next.joinToString(",")).apply()
-                },
+                onPin = {},
             )
         }
 
@@ -565,6 +574,34 @@ fun WarpApp() {
     }
 }
 
+
+/** Fixed dock, left to right (Riley, Dec 20 2026). */
+private data class DockSpec(
+    val display: String,
+    val labels: List<String>,
+    val packages: List<String>,
+    val url: String?,
+)
+
+private val DOCK_SPECS = listOf(
+    DockSpec(
+        "Messages", listOf("Messages"),
+        listOf("com.google.android.apps.messaging"), null,
+    ),
+    DockSpec(
+        "Muse", listOf("Muse"),
+        listOf("com.facebook.aura"), "https://muse.ai",
+    ),
+    DockSpec(
+        "Weave", listOf("Weave"), emptyList(),
+        "https://weave.rileyboughner.dev",
+    ),
+    DockSpec(
+        "Maps", listOf("Maps", "Google Maps"),
+        listOf("com.google.android.apps.maps"), null,
+    ),
+)
+
 @Composable
 fun HomeScreen(
     theme: FleetTheme,
@@ -572,7 +609,6 @@ fun HomeScreen(
     radius: androidx.compose.ui.unit.Dp,
     nowPlaying: NowPlaying?,
     apps: List<AppEntry>,
-    dock: List<String>,
     tick: Int,
     onOpenDrawer: () -> Unit,
     onSwipeDown: () -> Unit,
@@ -685,13 +721,13 @@ fun HomeScreen(
         }
         Spacer(Modifier.height(14.dp))
 
-        // Dock (pinned apps only; fleet apps are swipe pages now)
-        val dockApps = dock.mapNotNull { pkg ->
-            apps.firstOrNull { it.packageName == pkg }
-        }.ifEmpty {
-            listOf("Phone", "Messages", "Camera", "Chrome").mapNotNull { name ->
-                apps.firstOrNull { it.label.equals(name, ignoreCase = true) }
-            }
+        // Dock: Messages, Muse, Weave, Maps (Riley, Dec 20 2026).
+        // Icons themed fleet-style: grayscale glyph in a glass tile
+        // with the fleet radius/border, consistent labels.
+        val grayscale = remember {
+            ColorFilter.colorMatrix(
+                ColorMatrix().apply { setToSaturation(0f) },
+            )
         }
         Row(
             modifier = Modifier
@@ -700,18 +736,61 @@ fun HomeScreen(
                 .background(glass)
                 .border(1.dp, Color.White.copy(alpha = 0.08f),
                     RoundedCornerShape(radius))
-                .padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.Center,
+                .padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            dockApps.take(4).forEachIndexed { index, app ->
-                if (index > 0) Spacer(Modifier.width(28.dp))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    AppIcon(app, 48.dp) {
-                        Fleet.launchApp(ctx, app.packageName)
+            DOCK_SPECS.forEach { spec ->
+                val app = spec.packages.firstNotNullOfOrNull { pkg ->
+                    apps.firstOrNull { it.packageName == pkg }
+                } ?: spec.labels.firstNotNullOfOrNull { label ->
+                    apps.firstOrNull {
+                        it.label.equals(label, ignoreCase = true)
                     }
-                    Spacer(Modifier.height(4.dp))
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(72.dp).clickable {
+                        val launched = app?.let {
+                            Fleet.launchApp(ctx, it.packageName)
+                        } ?: false
+                        if (!launched && spec.url != null) {
+                            Fleet.openUrl(ctx, spec.url, apps)
+                        }
+                    },
+                ) {
+                    Box(
+                        modifier = Modifier.size(56.dp)
+                            .clip(RoundedCornerShape(radius))
+                            .background(
+                                Color.White.copy(alpha = 0.10f),
+                            )
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.10f),
+                                RoundedCornerShape(radius),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (app?.icon != null) {
+                            Image(
+                                bitmap = app.icon,
+                                contentDescription = spec.display,
+                                colorFilter = grayscale,
+                                modifier = Modifier.size(36.dp)
+                                    .clip(RoundedCornerShape(radius)),
+                            )
+                        } else {
+                            Text(
+                                spec.display.take(1),
+                                color = theme.accent,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
                     Text(
-                        app.label, color = MUTED, fontSize = 11.sp,
+                        spec.display, color = MUTED, fontSize = 11.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -1085,7 +1164,7 @@ fun Drawer(
         if (query.isBlank()) {
             Text(
                 "Music, shows, files, events, tasks, recipes, photos, web… " +
-                    "Long-press an app to pin it to the dock",
+                    "Dock: Messages, Muse, Weave, Maps",
                 color = MUTED, fontSize = 12.sp,
             )
             Spacer(Modifier.height(8.dp))
@@ -1463,7 +1542,7 @@ fun HaScreen(
         modifier = Modifier.fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(theme.accent.copy(alpha = 0.10f), BG),
+                    colors = listOf(theme.accent.copy(alpha = 0.10f), Color.Transparent),
                     radius = 1400f,
                 ),
             ),
